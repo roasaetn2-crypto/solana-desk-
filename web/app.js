@@ -887,6 +887,350 @@ function maybeConfetti(s) {
   burstConfetti();
 }
 
+
+/* ---------- Grok Wheel home (read-only; never places an order) ---------- */
+const WHEEL_REJECTS = [
+  "free_rejects", "chain_rejects", "dev_rejects", "meme_rejects",
+  "risk_rejects", "sec_rejects", "guard_rejects", "floor_rejects",
+  "signal_rejects", "rulebook_rejects", "shadow_blocks",
+];
+const WHEEL_STAGE = {
+  scanner: "scanner", chain: "chain", dev: "dev", meme: "meme",
+  analyst: "analyst", risk: "risk", broker: "broker",
+  trigger: "analyst", dip: "analyst", thesis: "analyst", signal: "analyst",
+  dialogue: "brain", entry: "broker", exit: "broker",
+};
+
+function wheelActiveSeat(s) {
+  const pos = (s.broker && s.broker.positions) || [];
+  if (pos.length) {
+    const h = String(pos[0].horizon || "").toLowerCase();
+    if (h === "scalp") return "scalp";
+    if (h === "swing") return "swing";
+    return "broker";
+  }
+  const ev = (s.events && s.events[0]) || {};
+  if (ev.stage && WHEEL_STAGE[ev.stage]) return WHEEL_STAGE[ev.stage];
+  if (ev.kind && WHEEL_STAGE[ev.kind]) return WHEEL_STAGE[ev.kind];
+  if (s.running) return "scanner";
+  return "";
+}
+
+function wheelConviction(s) {
+  const ev = (s.events || []).find((e) => e.kind === "signal" && e.confidence != null);
+  if (ev && ev.confidence != null && isFinite(Number(ev.confidence))) {
+    return (Number(ev.confidence) / 100).toFixed(2);
+  }
+  const dec = (s.decisions || []).find((d) => d.signal && d.signal.confidence != null);
+  if (dec) return (Number(dec.signal.confidence) / 100).toFixed(2);
+  return "—";
+}
+
+function wheelFocus(s) {
+  const pos = (s.broker && s.broker.positions) || [];
+  if (pos[0] && pos[0].mint) return pos[0];
+  const buy = s.latest_buy;
+  if (buy && buy.mint) return buy;
+  const ev = (s.events || []).find((e) => (e.kind === "entry" || e.kind === "exit") && e.mint);
+  if (ev) return ev;
+  const closed = (s.broker && s.broker.closed) || [];
+  if (closed[0] && closed[0].mint) return closed[0];
+  return null;
+}
+
+function wheelStepLabel(p) {
+  const L = EXIT_LADDER || {};
+  const sym = p && p.symbol ? "$" + p.symbol : "";
+  if (!p || !sym) return null;
+  const stage = Number(p.stage) || 0;
+  const hit1 = stage >= 1 || !!p.half_taken;
+  const hit2 = stage >= 2;
+  const tp1Frac = L.tp1_frac != null ? Math.round(Number(L.tp1_frac) * 100) : null;
+  const tp2 = Number(L.tp2_at) || 0;
+  const hasTp2 = tp2 > 0 && tp2 < 1e8;
+  if (!hit1 && tp1Frac != null) return sym + " take step " + tp1Frac + "%";
+  if (hit1 && hasTp2 && !hit2) {
+    const rest = tp1Frac != null ? (100 - tp1Frac) : null;
+    return rest != null ? (sym + " take step " + rest + "%") : (sym + " to TP2");
+  }
+  if (hit1 && L.trail_pct) return sym + " trailing";
+  return sym + " in trade";
+}
+
+function emaSeries(values, period) {
+  const out = new Array(values.length).fill(null);
+  if (!values.length || period < 1 || values.length < period) return out;
+  let sum = 0;
+  for (let i = 0; i < period; i++) sum += values[i];
+  let ema = sum / period;
+  out[period - 1] = ema;
+  const k = 2 / (period + 1);
+  for (let i = period; i < values.length; i++) {
+    ema = values[i] * k + ema * (1 - k);
+    out[i] = ema;
+  }
+  return out;
+}
+
+function drawWheelChart(canvas, data, marks) {
+  if (!canvas || !canvas.getContext) return;
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#0c0a12";
+  ctx.fillRect(0, 0, w, h);
+  const candles = (data && data.candles) || [];
+  if (!candles.length) {
+    ctx.fillStyle = "#9aa3b8";
+    ctx.font = "13px sans-serif";
+    ctx.fillText("No 1m candles yet", 16, h / 2);
+    return;
+  }
+  const padL = 8, padR = 10, padT = 14, volH = Math.floor(h * 0.2), gap = 6;
+  const plotH = h - padT - volH - gap - 8;
+  const plotW = w - padL - padR;
+  const closes = candles.map((c) => c.c);
+  const ema9 = emaSeries(closes, 9);
+  const ema21 = emaSeries(closes, 21);
+  let lo = Math.min(...candles.map((c) => c.l));
+  let hi = Math.max(...candles.map((c) => c.h));
+  ema9.concat(ema21).forEach((v) => {
+    if (v != null && isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  });
+  (marks || []).forEach((m) => {
+    if (m.px != null && isFinite(m.px)) { lo = Math.min(lo, m.px); hi = Math.max(hi, m.px); }
+  });
+  if (hi === lo) { hi = lo * 1.01 || 1; }
+  const maxV = Math.max(...candles.map((c) => c.v || 0), 1e-9);
+  const slot = plotW / candles.length;
+  const bodyW = Math.max(2, slot * 0.62);
+  const y = (px) => padT + (1 - (px - lo) / (hi - lo)) * plotH;
+  const xOf = (i) => padL + i * slot + slot / 2;
+  function strokeEma(series, color) {
+    ctx.beginPath();
+    let started = false;
+    series.forEach((v, i) => {
+      if (v == null) return;
+      if (!started) { ctx.moveTo(xOf(i), y(v)); started = true; }
+      else ctx.lineTo(xOf(i), y(v));
+    });
+    if (started) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    }
+  }
+  candles.forEach((c, i) => {
+    const up = c.c >= c.o;
+    const color = up ? "#3dff8a" : "#ff5d73";
+    const x = xOf(i);
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x, y(c.h));
+    ctx.lineTo(x, y(c.l));
+    ctx.stroke();
+    const top = y(Math.max(c.o, c.c));
+    const bot = y(Math.min(c.o, c.c));
+    ctx.fillStyle = color;
+    ctx.fillRect(x - bodyW / 2, top, bodyW, Math.max(1, bot - top));
+    const vh = ((c.v || 0) / maxV) * (volH - 2);
+    ctx.globalAlpha = 0.45;
+    ctx.fillRect(x - bodyW / 2, h - 6 - vh, bodyW, vh);
+    ctx.globalAlpha = 1;
+  });
+  strokeEma(ema9, "rgba(122, 162, 255, 0.95)");
+  strokeEma(ema21, "rgba(255, 193, 7, 0.9)");
+  const t0 = candles[0].t, t1 = candles[candles.length - 1].t || t0 + 1;
+  (marks || []).forEach((m) => {
+    if (m.t == null || !candles.length) return;
+    const ts = Number(m.t);
+    let idx = 0, best = Infinity;
+    candles.forEach((c, i) => {
+      const d = Math.abs((c.t || 0) - ts);
+      if (d < best) { best = d; idx = i; }
+    });
+    // Only mark if the event lands in (or very near) the visible window.
+    if (ts < t0 - 60 || ts > t1 + 60) return;
+    const x = xOf(idx);
+    const px = m.px != null && isFinite(m.px) ? y(m.px) : y(candles[idx].l) + 8;
+    const buy = m.side === "buy";
+    ctx.fillStyle = buy ? "#3dff8a" : "#ff5d73";
+    ctx.beginPath();
+    if (buy) {
+      ctx.moveTo(x, px + 7);
+      ctx.lineTo(x - 6, px - 4);
+      ctx.lineTo(x + 6, px - 4);
+    } else {
+      ctx.moveTo(x, px - 7);
+      ctx.lineTo(x - 6, px + 4);
+      ctx.lineTo(x + 6, px + 4);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.font = "13px sans-serif";
+    ctx.fillText(buy ? "Buy" : "Sell", x + 7, px + 4);
+  });
+}
+
+function wheelMarksFor(mint, s, candles) {
+  if (!mint) return [];
+  const marks = [];
+  const evs = s.events || [];
+  evs.forEach((e) => {
+    if (e.mint !== mint) return;
+    const ts = e.time ? Date.parse(e.time) / 1000 : null;
+    if (!ts) return;
+    if (e.kind === "entry") {
+      const px = e.fill != null ? Number(e.fill) : (e.entry != null ? Number(e.entry) : null);
+      marks.push({ side: "buy", t: ts, px });
+    } else if (e.kind === "exit") {
+      const px = e.fill != null ? Number(e.fill) : (e.exit != null ? Number(e.exit) : null);
+      marks.push({ side: "sell", t: ts, px });
+    }
+  });
+  return marks;
+}
+
+async function refreshWheelChart(s) {
+  const canvas = $("wheelChart");
+  const title = $("wheelChartTitle");
+  if (!canvas) return;
+  const focus = wheelFocus(s);
+  const mint = focus && focus.mint;
+  const sym = (focus && focus.symbol) ? focus.symbol : "—";
+  if (title) title.textContent = mint ? (sym + " / SOL · 1m") : "— / SOL · 1m";
+  if (!mint) {
+    drawWheelChart(canvas, { candles: [] }, []);
+    return;
+  }
+  const key = mint + "|1m|wheel";
+  let data = chartCache.get(key);
+  const stale = !data || (Date.now() - (data._at || 0) > 25000);
+  if (stale) {
+    try {
+      const res = await api("/api/chart?mint=" + encodeURIComponent(mint) + "&tf=1m");
+      res._at = Date.now();
+      chartCache.set(key, res);
+      data = res;
+    } catch (e) {
+      data = data || { candles: [], tf: "1m" };
+    }
+  }
+  drawWheelChart(canvas, data, wheelMarksFor(mint, s, (data && data.candles) || []));
+}
+
+function renderWheel(s) {
+  if (!$("wheelEquity")) return;
+  const b = s.broker || {};
+  const st = s.stats || {};
+  const mode = ((s.execution && s.execution.mode) || "paper").toLowerCase();
+  const startEq = Number(s.starting_equity != null ? s.starting_equity : 0);
+  const eq = b.equity != null ? Number(b.equity) : null;
+  $("wheelEquity").textContent = eq != null && isFinite(eq) ? fmtMoney(eq) : "—";
+  const badge = $("wheelPaperBadge");
+  if (badge) {
+    badge.textContent = mode === "live" ? "LIVE" : "PAPER";
+    badge.classList.toggle("is-live", mode === "live");
+  }
+  if (eq != null && startEq > 0) {
+    const ratio = eq / startEq;
+    const places = ratio >= 10 ? 1 : 2;
+    $("wheelMult").textContent = ratio.toFixed(places) + "x from " + fmtMoney(startEq);
+  } else {
+    $("wheelMult").textContent = "—";
+  }
+  const pos = b.positions || [];
+  const closed = b.closed || [];
+  const wins = closed.filter((c) => (c.pnl_usd || 0) > 0).length;
+  const losses = closed.filter((c) => (c.pnl_usd || 0) < 0).length;
+  const trades = closed.length + (b.open_count || pos.length || 0);
+  $("wheelTrades").textContent = trades ? (trades + " trade" + (trades === 1 ? "" : "s")) : "0 trades";
+  $("wheelWL").textContent = closed.length ? (wins + "W/" + losses + "L") : "—";
+
+  const seen = st.seen;
+  $("wheelSeen").textContent = seen == null ? "—" : fmtNum(seen);
+  $("wheelSignals").textContent = st.analyst_calls == null ? "—" : fmtNum(st.analyst_calls);
+  $("wheelPassed").textContent = st.entries == null ? "—" : fmtNum(st.entries);
+  let blocked = 0, hasBlocked = false;
+  WHEEL_REJECTS.forEach((k) => {
+    if (st[k] != null) { blocked += Number(st[k]) || 0; hasBlocked = true; }
+  });
+  $("wheelBlocked").textContent = hasBlocked ? fmtNum(blocked) : "—";
+  $("wheelConv").textContent = wheelConviction(s);
+
+  const active = wheelActiveSeat(s);
+  document.querySelectorAll("#wheelRing .wheel-seat").forEach((el) => {
+    el.classList.toggle("is-active", !!active && el.dataset.seat === active);
+  });
+
+  const action = $("wheelAction");
+  const main = $("wheelActionMain");
+  const sub = $("wheelActionSub");
+  const posEl = $("wheelPos");
+  if (pos[0]) {
+    const p = pos[0];
+    const step = wheelStepLabel(p);
+    if (main) main.textContent = step || ("$" + (p.symbol || "TOKEN") + " in trade");
+    if (sub) {
+      const pnl = (p.last && p.entry) ? ((p.last / p.entry - 1) * 100) : (p.pnl_pct != null ? Number(p.pnl_pct) : null);
+      const bits = ["PAPER · status only"];
+      if (p.horizon) bits.push(p.horizon);
+      if (pnl != null && isFinite(pnl)) bits.push((pnl >= 0 ? "+" : "") + pnl.toFixed(2) + "%");
+      sub.textContent = bits.join(" · ");
+    }
+    if (action) action.classList.remove("is-flat");
+    if (posEl) {
+      posEl.classList.add("has-pos");
+      const pnl = p.pnl_pct;
+      const cls = pnl > 0 ? "pos" : pnl < 0 ? "neg" : "";
+      const pnlTxt = pnl == null ? "—" : ((pnl >= 0 ? "+" : "") + Number(pnl).toFixed(2) + "%");
+      posEl.innerHTML = esc(p.symbol || "open") +
+        " · " + (p.horizon ? esc(p.horizon) + " · " : "") +
+        "entry " + (p.entry != null ? esc(priceFmt(p.entry)) : "—") +
+        " · <span class=\"pos-pnl " + cls + "\">" + pnlTxt + "</span>";
+    }
+  } else {
+    const last = wheelFocus(s);
+    if (main) main.textContent = last && last.symbol ? ("Last $" + last.symbol) : "Waiting for the wheel";
+    if (sub) sub.textContent = "PAPER · flat · status only, no order button";
+    if (action) action.classList.add("is-flat");
+    if (posEl) {
+      posEl.classList.remove("has-pos");
+      posEl.textContent = "Flat, waiting for the wheel";
+    }
+  }
+
+  const log = $("wheelLog");
+  if (log) {
+    const ev = s.events || [];
+    if (!ev.length) {
+      log.innerHTML = '<div class="empty">Waiting for the agent…</div>';
+    } else {
+      log.innerHTML = ev.map((e) => `<div class="log-row k-${esc(e.kind)}">
+        <span class="t">${timeOf(e.time)}</span>
+        <span class="m">${esc(e.message || e.kind || "")}</span>
+      </div>`).join("");
+    }
+  }
+  refreshWheelChart(s);
+}
+
+(function initWheelLog() {
+  const btn = $("wheelLogToggle");
+  const log = $("wheelLog");
+  const wrap = $("wheelLogWrap");
+  if (!btn || !log) return;
+  btn.onclick = () => {
+    const open = log.hidden;
+    log.hidden = !open;
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    const hint = btn.querySelector(".hint");
+    if (hint) hint.textContent = open ? "tap to collapse" : "tap to expand";
+    if (wrap) wrap.classList.toggle("is-open", open);
+  };
+})();
+
 function render(s) {
   lastState = s;
   const b = s.broker || {};
@@ -894,6 +1238,7 @@ function render(s) {
   const cfg = s.config || {};
   // Cache the ladder before the cards render: they read it to mark rungs.
   if (s.exits && s.exits.ladder) EXIT_LADDER = s.exits.ladder;
+  renderWheel(s);
   renderMode(s);
   renderRisk(s);
 
@@ -1751,16 +2096,17 @@ setInterval(tickAges, 1000);
 
   const KEY = "desk.tab";
   const tabs = Array.from(bar.querySelectorAll(".desk-tab"));
-  const cols = { control: ".col-left", live: ".col-center", research: ".col-right" };
+  const cols = { desk: ".col-desk", control: ".col-left", live: ".col-center", research: ".col-right" };
   const narrow = () => window.matchMedia("(max-width: 900px)").matches;
 
   function activate(name, { scroll = true } = {}) {
     // The Tower used to be its own tab. It now lives inside Live; old "tower" links land there.
     let toTower = false;
     if (name === "tower") { name = "live"; toTower = true; }
-    if (!cols[name]) name = "live";
+    if (!cols[name]) name = "desk";
     layout.dataset.tab = name;
     document.body.dataset.desk = "";
+    document.body.dataset.tab = name;
     const tower = document.getElementById("towerView");
     if (tower) tower.hidden = name !== "live";
     tabs.forEach((t) => {
@@ -1803,7 +2149,14 @@ setInterval(tickAges, 1000);
   let saved = null;
   try { saved = localStorage.getItem(KEY); } catch (e) {}
   if (location.hash === "#tower") saved = "tower";
-  activate(saved || "live", { scroll: false });
+  // One-time: land on the new Desk home even if an older session saved "live".
+  try {
+    if (!localStorage.getItem("desk.home.wheel") && location.hash !== "#tower") {
+      saved = "desk";
+      localStorage.setItem("desk.home.wheel", "1");
+    }
+  } catch (e) {}
+  activate(saved || "desk", { scroll: false });
   window.addEventListener("popstate", () => {
     if (location.hash === "#ai") return;
     if (location.hash === "#tower") activate("tower", { scroll: false });

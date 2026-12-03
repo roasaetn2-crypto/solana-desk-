@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI Trading Desk — Solana Agent</title>
+  <title>Grok Bot Trading Desk — Solana Desk</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%90%B1%3C/text%3E%3C/svg%3E" />
   <meta name="theme-color" content="#0a0810" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -95,6 +95,8 @@
 
   <nav class="desk-tabs" id="deskTabs" role="tablist" aria-label="Desk sections">
     <button class="desk-tab is-active" type="button" role="tab" aria-selected="true"
+            data-tab="desk"><span class="ico">◎</span><span>Desk</span></button>
+    <button class="desk-tab" type="button" role="tab" aria-selected="false"
             data-tab="live"><span class="ico">◉</span><span>Live</span></button>
     <button class="desk-tab" type="button" role="tab" aria-selected="false"
             data-tab="control"><span class="ico">⚙</span><span>Control</span></button>
@@ -105,7 +107,105 @@
   <canvas id="confetti" class="confetti" hidden></canvas>
 
 
-  <main class="layout" id="deskLayout" data-tab="live">
+  <main class="layout" id="deskLayout" data-tab="desk">
+
+    <!-- HOME: Grok Wheel dashboard (read-only, real paper data) -->
+    <section class="col col-desk" data-col="desk" role="tabpanel" aria-label="Desk">
+      <header class="wheel-hero">
+        <h1 class="wheel-kicker">Grok Bot Trading Desk</h1>
+        <div class="wheel-bal-row">
+          <div class="wheel-balance" id="wheelEquity">—</div>
+          <span class="paper-badge" id="wheelPaperBadge">PAPER</span>
+        </div>
+        <div class="wheel-meta">
+          <span id="wheelMult">—</span>
+          <span class="dot-sep" aria-hidden="true">·</span>
+          <span id="wheelTrades">—</span>
+          <span class="dot-sep" aria-hidden="true">·</span>
+          <span id="wheelWL">—</span>
+        </div>
+      </header>
+
+      <div class="grok-wheel" id="grokWheel" aria-label="Grok Wheel">
+        <div class="wheel-ring" id="wheelRing">
+          <div class="wheel-seat" data-seat="scanner" style="--i:0">
+            <img class="px-head" src="/static/assets/heads/head_market_48.png" srcset="/static/assets/heads/head_market_48.png 1x, /static/assets/heads/head_market_192.png 4x" width="48" height="48" alt="" decoding="async">
+            <span>Scanner</span>
+          </div>
+          <div class="wheel-seat" data-seat="chain" style="--i:1">
+            <img class="px-head" src="/static/assets/heads/head_research_48.png" srcset="/static/assets/heads/head_research_48.png 1x, /static/assets/heads/head_research_192.png 4x" width="48" height="48" alt="" decoding="async">
+            <span>Chain</span>
+          </div>
+          <div class="wheel-seat" data-seat="dev" style="--i:2">
+            <img class="px-head" src="/static/assets/heads/head_reviewer_48.png" srcset="/static/assets/heads/head_reviewer_48.png 1x, /static/assets/heads/head_reviewer_192.png 4x" width="48" height="48" alt="" decoding="async">
+            <span>Dev</span>
+          </div>
+          <div class="wheel-seat" data-seat="meme" style="--i:3">
+            <img class="px-head" src="/static/assets/heads/head_lead_48.png" srcset="/static/assets/heads/head_lead_48.png 1x, /static/assets/heads/head_lead_192.png 4x" width="48" height="48" alt="" decoding="async">
+            <span>Meme</span>
+          </div>
+          <div class="wheel-seat" data-seat="analyst" style="--i:4">
+            <img class="px-head" src="/static/assets/heads/head_strategist_48.png" srcset="/static/assets/heads/head_strategist_48.png 1x, /static/assets/heads/head_strategist_192.png 4x" width="48" height="48" alt="" decoding="async">
+            <span>Analyst</span>
+          </div>
+          <div class="wheel-seat" data-seat="risk" style="--i:5">
+            <img class="px-head" src="/static/assets/heads/head_risk_48.png" srcset="/static/assets/heads/head_risk_48.png 1x, /static/assets/heads/head_risk_192.png 4x" width="48" height="48" alt="" decoding="async">
+            <span>Risk</span>
+          </div>
+          <div class="wheel-seat" data-seat="broker" style="--i:6">
+            <img class="px-head" src="/static/assets/heads/head_executor_48.png" srcset="/static/assets/heads/head_executor_48.png 1x, /static/assets/heads/head_executor_192.png 4x" width="48" height="48" alt="" decoding="async">
+            <span>Broker</span>
+          </div>
+          <div class="wheel-seat" data-seat="scalp" style="--i:7">
+            <span class="seat-glyph" aria-hidden="true">⚡</span>
+            <span>Scalp</span>
+          </div>
+          <div class="wheel-seat" data-seat="swing" style="--i:8">
+            <span class="seat-glyph" aria-hidden="true">🌊</span>
+            <span>Swing</span>
+          </div>
+          <div class="wheel-seat" data-seat="brain" style="--i:9">
+            <img class="px-head" src="/static/assets/heads/head_robot_48.png" srcset="/static/assets/heads/head_robot_48.png 1x, /static/assets/heads/head_robot_192.png 4x" width="48" height="48" alt="" decoding="async">
+            <span>Brain</span>
+          </div>
+        </div>
+        <div class="wheel-hub">
+          <div class="wheel-cat">
+            <img src="/static/assets/cat-pixel/trader.gif" width="192" height="192" alt="Cat with a laptop" decoding="async">
+          </div>
+          <div class="wheel-hub-label">Grok Wheel</div>
+        </div>
+      </div>
+
+      <div class="wheel-action" id="wheelAction" role="status" aria-live="polite">
+        <div class="wheel-action-main" id="wheelActionMain">Waiting for the wheel</div>
+        <div class="wheel-action-sub" id="wheelActionSub">PAPER · status only, no order button</div>
+      </div>
+
+      <div class="wheel-pos" id="wheelPos">Flat, waiting for the wheel</div>
+
+      <div class="wheel-body">
+        <dl class="wheel-stats">
+          <div><dt>Pairs scanned</dt><dd id="wheelSeen">—</dd></div>
+          <div><dt>Signals</dt><dd id="wheelSignals">—</dd></div>
+          <div><dt>Passed</dt><dd id="wheelPassed">—</dd></div>
+          <div><dt>Blocked</dt><dd id="wheelBlocked">—</dd></div>
+          <div><dt>Conviction</dt><dd id="wheelConv">—</dd></div>
+        </dl>
+        <div class="wheel-chart-panel">
+          <div class="wheel-chart-head" id="wheelChartTitle">— / SOL · 1m</div>
+          <canvas class="wheel-chart" id="wheelChart" width="640" height="300" aria-label="1 minute candlestick chart"></canvas>
+        </div>
+      </div>
+
+      <div class="wheel-log-wrap" id="wheelLogWrap">
+        <button type="button" class="wheel-log-toggle" id="wheelLogToggle" aria-expanded="false" aria-controls="wheelLog">
+          <span class="mono">tail -f wheel.log</span>
+          <span class="hint">tap to expand</span>
+        </button>
+        <div class="wheel-log mono" id="wheelLog" hidden></div>
+      </div>
+    </section>
 
     <!-- LEFT: pipeline + agent stats + playbook -->
     <section class="col col-left" data-col="control" role="tabpanel" aria-label="Control">
