@@ -1391,7 +1391,9 @@ def reset_runtime() -> None:
 # of pools and filled once: scalp_mcap, age, and trigger_unknown (GeckoTerminal
 # cooling, so no candles) vetoed the rest. Rev 1 moves those paper gates. A
 # later confirm is left alone because the revision is stored with the overrides.
-PAPER_FLOW_REV = 1
+# Later revs are deltas: only those keys are written, so a later rev cannot
+# clobber a value the operator saved after an earlier rev.
+PAPER_FLOW_REV = 2
 PAPER_FLOW = {
     "scalp.min_mcap_usd": 2500,          # was 5000; pump launches sit under $5k
     "scalp.max_mcap_usd": 10_000_000,    # keep the wide cap already on the desk
@@ -1418,19 +1420,52 @@ PAPER_FLOW = {
     "signal.min_win_probability": 0.35,  # was 0.52
 }
 
+# Rev 2 (2026-12-04): reset two agent-set scanner floors to the code defaults.
+# The live desk had scan AND swing liquidity at 5000 and trades/h at 100
+# ("set in by grok", not the owner). The swing lane is the one that's on, so
+# both keys for each floor have to move or the filter would stay put. Other
+# saved values (analyst score, scalp.enabled, swing mcap/vol, tickets, limits)
+# are not in this delta and are left alone.
+PAPER_FLOW_DELTAS = {
+    2: {
+        "scan.min_liquidity_usd": 3_000,
+        "scan.min_trades_h1": 30,
+        "swing.min_liquidity_usd": 3_000,
+        "swing.min_trades_h1": 30,
+    },
+}
+
+
+def paper_flow_payload(already: int) -> dict:
+    """Settings this boot should write for a desk that has already applied `already`.
+
+    Rev 1 is PAPER_FLOW. Later revs are PAPER_FLOW_DELTAS and only those keys
+    move.
+    """
+    out: dict = {}
+    if already < 1:
+        out.update(PAPER_FLOW)
+    for rev, keys in sorted(PAPER_FLOW_DELTAS.items()):
+        if already < rev <= PAPER_FLOW_REV:
+            out.update(keys)
+    return out
+
 
 def apply_paper_flow() -> dict:
-    """Apply PAPER_FLOW once on a real boot. Tests (DESK_OFFLINE) never call this.
+    """Apply any not-yet-applied PAPER_FLOW revision on a real boot.
+    Tests (DESK_OFFLINE) never call this from the agent constructor.
 
     Returns {key: {old, new}} for values that actually moved.
     """
     d = _read(_OVERRIDES, {})
     if not isinstance(d, dict):
         d = {}
-    if int(d.get("paper_flow") or 0) >= PAPER_FLOW_REV:
+    already = int(d.get("paper_flow") or 0)
+    payload = paper_flow_payload(already)
+    if not payload:
         return {}
     moved = {}
-    for key, raw in PAPER_FLOW.items():
+    for key, raw in payload.items():
         try:
             s = resolve(key, owner=True)
             new, _ = s.coerce(raw)
@@ -1448,7 +1483,7 @@ def apply_paper_flow() -> dict:
         vals[key] = change["new"]
     # Keys that already matched still have to be stored so a later boot
     # does not look un-applied if the file was empty.
-    for key, raw in PAPER_FLOW.items():
+    for key, raw in payload.items():
         if key not in vals:
             try:
                 s = resolve(key, owner=True)
