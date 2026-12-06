@@ -2439,8 +2439,11 @@ class SolanaAgent:
             started = self.started_at
             mode = self.mode
             cycle = self.cycle_no
+            stats = dict(self.stats)
+            events = list(self.events)[:20]
         return tower.snapshot(
             equity=equity, day_pnl=day_pnl, start_equity=start,
             positions=positions, running=running, started_at=started,
             mode=mode, cycle=cycle,
+            stats=stats, events=events, open_count=len(positions),
         )

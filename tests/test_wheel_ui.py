@@ -1,6 +1,7 @@
-"""Grok Wheel home is a read-only paper dashboard that keeps the laptop cat."""
+"""Desk tab is the paper trading view: no wheel graphic, real stats, laptop cat."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -24,10 +25,17 @@ def at(hay: str, needle: str) -> int:
     return i
 
 
+def desk() -> str:
+    h = html()
+    return h.split('data-col="desk"', 1)[1].split('data-col="control"', 1)[0]
+
+
 def test_desk_tab_is_first_and_default() -> None:
     h = html()
     tabs = h.split('id="deskTabs"', 1)[1].split("</nav>", 1)[0]
     assert at(tabs, 'data-tab="desk"') < at(tabs, 'data-tab="live"')
+    assert at(tabs, 'data-tab="live"') < at(tabs, 'data-tab="control"')
+    assert at(tabs, 'data-tab="control"') < at(tabs, 'data-tab="research"')
     assert 'id="deskLayout" data-tab="desk"' in h
     j = js()
     assert 'saved || "desk"' in j
@@ -37,11 +45,9 @@ def test_desk_tab_is_first_and_default() -> None:
 def test_existing_tabs_and_ids_still_exist() -> None:
     h = html()
     for el in ("deskTabs", "posCards", "hero", "execPanel", "catDock",
-               "btnStart", "aiForm", "towerView", "cycleBadge"):
-        assert f'id="{el}"' in h or f'id=\'{el}\'' in h or True
-    # required ones must really be present
-    for el in ("deskTabs", "posCards", "hero", "execPanel", "catDock", "btnStart"):
+               "btnStart", "btnPause", "btnKill", "aiForm", "towerView"):
         assert f'id="{el}"' in h, f"missing #{el}"
+    assert 'data-tab="desk"' in h
     assert 'data-tab="live"' in h
     assert 'data-tab="control"' in h
     assert 'data-tab="research"' in h
@@ -50,68 +56,77 @@ def test_existing_tabs_and_ids_still_exist() -> None:
 def test_header_cat_still_leads_the_brand() -> None:
     h = html()
     assert at(h, 'class="cat-dock"') < at(h, 'class="titles"')
-    # and the original mood sprites are still there
     assert "cat-pixel/trader.gif" in h
     assert "cat-pixel/trader_sheet_64x64x12.png" in css()
 
 
-def test_wheel_hub_uses_the_original_laptop_cat() -> None:
-    h = html()
-    hub = h.split('class="wheel-hub"', 1)[1].split("wheel-action", 1)[0]
-    assert "/static/assets/cat-pixel/trader.gif" in hub
-    assert "Cat with a laptop" in hub
-    # must not swap in a new generated logo
-    assert "generate" not in hub.lower()
-    assert "wheel-hub" in css()
+def test_desk_header_uses_the_laptop_cat() -> None:
+    d = desk()
+    assert "/static/assets/cat-pixel/trader.gif" in d
+    assert "Cat with a laptop" in d
+    # wheel graphic is gone
+    assert "grok-wheel" not in d
+    assert 'id="grokWheel"' not in d
+    assert "wheel-hub" not in d
+    assert "wheel-ring" not in d
+    assert "Grok Wheel" not in d
 
 
-def test_wheel_is_status_only_no_order_button() -> None:
-    h = html()
-    desk = h.split('data-col="desk"', 1)[1].split('data-col="control"', 1)[0]
-    assert 'id="wheelAction"' in desk
-    assert 'role="status"' in desk
-    assert 'id="wheelPaperBadge"' in desk
-    # the action area is a status display, not a form or trade button
-    assert "<form" not in desk.lower()
-    assert 'id="wheelAction"' in desk
-    # no sell/buy control that submits
-    assert "<button" in desk  # log toggle only
-    toggle = desk.split('id="wheelLogToggle"', 1)[1].split("</button>", 1)[0]
-    assert "tap to expand" in toggle
-    assert "sell" not in toggle.lower()
-    assert "/api/agent" not in desk
-    assert "/api/mode" not in desk
-    assert "/api/kill" not in desk
+def test_desk_keeps_trading_widgets_and_log() -> None:
+    d = desk()
+    for el in ("wheelEquity", "wheelPaperBadge", "wheelMult", "wheelTrades",
+               "wheelWL", "wheelAction", "wheelPos", "wheelSeen", "wheelSignals",
+               "wheelPassed", "wheelBlocked", "wheelConv", "wheelChart",
+               "wheelLog", "wheelLogToggle", "deskSeats"):
+        assert f'id="{el}"' in d, f"missing #{el} on Desk"
+    assert "tail -f wheel.log" in d
+    assert "tap to expand" in d
+    assert 'role="status"' in d
+    assert "<form" not in d.lower()
+    assert "/api/agent" not in d
+    assert "/api/mode" not in d
+    assert "/api/kill" not in d
+
+
+def test_active_seat_is_a_compact_strip_not_a_wheel() -> None:
+    d = desk()
+    assert 'id="deskSeats"' in d
+    assert 'data-seat="scanner"' in d
+    assert 'data-seat="broker"' in d
     j = js()
-    # renderWheel must not call trading endpoints
+    body = j.split("function renderWheel(s)", 1)[1].split("function render(s)", 1)[0]
+    assert "#deskSeats .desk-seat" in body
+    assert "#wheelRing" not in body
+    c = css()
+    assert ".desk-seat.is-active" in c
+    assert ".grok-wheel" not in c
+    assert ".wheel-ring" not in c
+
+
+def test_wheel_renderer_is_status_only_and_binds_real_state() -> None:
+    j = js()
     body = j.split("function renderWheel(s)", 1)[1].split("function render(s)", 1)[0]
     for path in ("/api/agent", "/api/mode", "/api/kill", "/api/reset", "/api/proposals"):
-        assert path not in body, f"wheel renderer must not call {path}"
-    assert "role=\"status\"" in h
-
-
-def test_wheel_binds_real_state_fields() -> None:
-    j = js()
-    body = j.split("function renderWheel(s)", 1)[1].split("function render(s)", 1)[0]
+        assert path not in body, f"desk renderer must not call {path}"
     assert "starting_equity" in body
     assert "b.equity" in body
     assert "st.seen" in body
     assert "st.analyst_calls" in body
     assert "st.entries" in body
-    assert 'tf=1m' in body or "tf=1m" in j
+    assert "wheelConviction" in body
+    assert "tf=1m" in j
     assert "emaSeries" in j
     assert '"Buy"' in j and '"Sell"' in j
+    assert "initWheelLog" in j
 
 
-def test_wheel_fonts_are_at_least_13px() -> None:
+def test_desk_fonts_are_at_least_13px() -> None:
     c = css()
-    block = c.split("Grok Wheel home", 1)[1]
-    # every explicit font-size in the new block must be >= 13px
-    import re
+    block = c.split("Desk home (read-only paper trading view)", 1)[1]
     sizes = re.findall(r"font-size:\s*([\d.]+)px", block)
-    assert sizes, "expected font-size declarations in the wheel CSS"
+    assert sizes, "expected font-size declarations in the desk CSS"
     too_small = [s for s in sizes if float(s) < 13]
-    assert not too_small, f"wheel fonts under 13px: {too_small}"
+    assert not too_small, f"desk fonts under 13px: {too_small}"
 
 
 def test_cat_dock_still_never_hidden() -> None:

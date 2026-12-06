@@ -11,18 +11,18 @@
   --tw-dim: var(--muted);
   --tw-amber: var(--amber);
   max-width: 1180px;
-  margin: 8px auto 0;
-  padding: 16px 12px calc(88px + env(safe-area-inset-bottom));
+  margin: 4px 0 0;
+  padding: 8px 0 4px;
   overflow-x: hidden;
   color: var(--text);
   background: transparent;
   border-top: 1px solid var(--border);
 }
 .tower-view::before {
-  content: "Control tower";
+  content: "Agents";
   display: block;
-  margin: 0 2px 12px;
-  font-size: 12px;
+  margin: 0 2px 8px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -36,9 +36,8 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
-    "center"
     "agents"
-    "side";
+    "center";
   gap: 10px;
 }
 
@@ -162,6 +161,37 @@
 .tw-center { display: flex; flex-direction: column; gap: 10px; }
 .tw-pnl { order: -1; }
 .tw-agents { display: flex; flex-direction: column; gap: 8px; }
+.tw-agent-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, auto) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  background: var(--tw-card);
+  border: 1px solid var(--tw-line);
+  border-left: 3px solid var(--c, #3ddc97);
+  border-radius: 12px;
+  padding: 8px 10px;
+  min-height: 44px;
+}
+.tw-agent-row .tw-head {
+  width: 32px; height: 32px; border-radius: 8px;
+}
+.tw-agent-row .name {
+  font-weight: 800; font-size: 13.5px; color: var(--text);
+}
+.tw-agent-row .metric {
+  font-size: 13px; color: #c5cedd; text-align: right; font-variant-numeric: tabular-nums;
+}
+.tw-agent-row.is-active {
+  background: color-mix(in srgb, var(--c) 16%, var(--tw-card));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--c) 55%, transparent);
+}
+.tw-cat {
+  width: 48px; height: 48px; border-radius: 12px;
+  image-rendering: pixelated;
+  background: rgba(255, 255, 255, 0.04);
+}
+
 .tw-agent {
   display: grid;
   grid-template-columns: 42px minmax(0, 1fr);
@@ -210,7 +240,7 @@
 /* ----- cursor controller + pnl ----- */
 .tw-bot { display: flex; gap: 10px; align-items: center; }
 .tw-bot .tw-head { width: 48px; height: 48px; border-radius: 14px; }
-.tw-bot-sub { font-size: 12px; color: #b7c0d4; margin-top: 2px; }
+.tw-bot-sub { font-size: 13px; color: #b7c0d4; margin-top: 2px; }
 .tw-next {
   margin-top: 6px; display: inline-flex; align-items: center; gap: 6px;
   font-size: 11px; font-weight: 700; color: #d5deee;
@@ -226,11 +256,11 @@
   border: 1px solid var(--tw-line);
   border-left: 3px solid var(--c, #8b93a7);
   font-family: var(--mono, ui-monospace, monospace);
-  font-size: 11.5px; color: #e7edf8;
+  font-size: 13px; color: #e7edf8;
   animation: tw-in .35s ease;
 }
 .tw-chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tw-chip .who { flex: none; font-weight: 800; font-size: 10px; letter-spacing: .04em; color: var(--c); }
+.tw-chip .who { flex: none; font-weight: 800; font-size: 13px; letter-spacing: .04em; color: var(--c); }
 
 .tw-pnl { text-align: left; padding: 14px 14px 12px; }
 .tw-pnl .eye {
@@ -287,7 +317,7 @@
   background: linear-gradient(90deg, #7c5cbf, #c084fc);
   width: var(--w, 0%);
 }
-.tw-empty { color: #8b93a7; font-size: 12px; padding: 8px 0; }
+.tw-empty { color: #8b93a7; font-size: 13px; padding: 8px 0; }
 .tw-bars { display: flex; align-items: flex-end; gap: 3px; height: 78px; }
 .tw-bars i {
   flex: 1; display: block; border-radius: 3px 3px 0 0;
@@ -353,11 +383,8 @@
 
 @media (min-width: 960px) {
   .tw {
-    grid-template-columns: minmax(0, 300px) minmax(0, 1fr) minmax(0, 330px);
-    grid-template-areas:
-      "flight flight flight"
-      "stats stats stats"
-      "agents center side";
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    grid-template-areas: "agents center";
     gap: 12px;
     align-items: start;
   }

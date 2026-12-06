@@ -75,44 +75,18 @@
         <button type="button" id="twReplay">Replay</button>
       </div>
       <div class="tw">
-        <section class="tw-agents" id="twAgents" aria-label="Seats"></section>
-
+        <section class="tw-agents tw-agents-compact" id="twAgents" aria-label="Seats"></section>
         <section class="tw-center">
           <div class="tw-card tw-bot-card">
             <div class="tw-bot">
-              <img class="tw-head" src="${HEADS.robot}" alt="" width="48" height="48">
+              <img class="tw-cat" src="/static/assets/cat-pixel/trader.gif" width="48" height="48" alt="Cat with a laptop" decoding="async">
               <div>
                 <div class="tw-bot-top"><span class="name">Grok Bot</span></div>
-                <div class="tw-bot-sub" id="twParked">cursor parked</div>
+                <div class="tw-bot-sub" id="twParked">desk log</div>
                 <div class="tw-next" id="twNext" hidden><i class="dot"></i><span id="twNextText">next</span></div>
               </div>
             </div>
-            <div class="tw-queue" id="twQueue"></div>
-          </div>
-        </section>
-
-        <section class="tw-side">
-          <div class="tw-card tw-token" id="twToken">
-            <div class="tw-token-bar">
-              <div class="tw-dots" aria-hidden="true"><i></i><i></i><i></i></div>
-              <div class="tw-token-name" id="twSym">—</div>
-              <div class="tw-mcap" id="twMcap">—</div>
-            </div>
-            <div class="tw-tabs" role="tablist">
-              <button type="button" data-tok="chart" role="tab">Chart</button>
-              <button type="button" data-tok="holders" class="on" role="tab" aria-selected="true">Holders</button>
-              <button type="button" data-tok="trades" role="tab">Trades</button>
-            </div>
-            <div class="tw-tab-body" id="twTab"></div>
-            <div class="tw-buyrow">
-              <div class="tw-amt" id="twAmt">$0</div>
-              <button class="tw-buy" type="button" id="twBuy" disabled>Paper</button>
-            </div>
-            <div class="tw-positions" id="twPos"></div>
-          </div>
-          <div class="tw-card tw-read">
-            <h3>READ-BACK</h3>
-            <ul class="tw-log" id="twLog"></ul>
+            <div class="tw-queue" id="twQueue" aria-label="Desk log"></div>
           </div>
         </section>
       </div>
@@ -153,40 +127,43 @@
 
   function paintAgents(d) {
     const host = root.querySelector("#twAgents");
+    if (!host) return;
+    const active = d.active_seat || "";
     host.innerHTML = (d.agents || []).map((a) => {
-      const spark = (a.spark || []).map((v) => {
-        const h = Math.max(8, Math.round(Number(v) * 100));
-        return `<i style="height:${h}%"></i>`;
-      }).join("");
-      const waits = Number(a.avg_wait_s || 0);
-      const wait = waits >= 10 ? waits.toFixed(0) + "s" : waits.toFixed(1) + "s";
-      return `<article class="tw-agent" style="--c:${esc(a.color)}">
-        <img class="tw-head" alt="" width="42" height="42" src="${HEADS[a.head] || HEADS.robot}">
-        <div>
-          <div class="tw-agent-top">
-            <span class="name">${esc(a.name)}</span>
-            <span class="tw-job">${esc(a.job)}</span>
-            <span class="tw-badge ${badgeClass(a.badge)}">${esc(a.badge)}</span>
-          </div>
-          <div class="tw-line">${esc(a.line || "idle")}</div>
-          <div class="tw-meta">clicks ${Number(a.clicks || 0)} · held ${Number(a.holds || 0)} · avg wait ${wait}</div>
-          <div class="tw-spark" style="--c:${esc(a.color)}">${spark}</div>
-        </div>
+      const on = a.active || a.id === active || (a.id === "broker" && active === "executor");
+      const metric = a.metric || "";
+      const badge = on ? "now" : "";
+      return `<article class="tw-agent-row${on ? " is-active" : ""}" style="--c:${esc(a.color)}" data-seat="${esc(a.id)}">
+        <img class="tw-head" alt="" width="32" height="32" src="${HEADS[a.head] || HEADS.robot}">
+        <span class="name">${esc(a.name)}</span>
+        <span class="metric">${esc(metric)}</span>
+        ${badge ? `<span class="tw-badge on">${badge}</span>` : ""}
       </article>`;
     }).join("");
   }
 
   function paintQueue(d) {
     const host = root.querySelector("#twQueue");
-    const rows = dedupeFeed(d.queue || []);
+    const rows = dedupeFeed(d.log || d.queue || []).filter((a) => {
+      const role = (a.role || "");
+      const text = String(a.text || a.label || "");
+      if (role === "executor" || role === "broker") return false;
+      const low = text.toLowerCase();
+      return !low.startsWith("click buy") && !low.startsWith("click sell") && !low.startsWith("bought ") && !low.startsWith("sold ");
+    });
     if (!rows.length) {
-      host.innerHTML = `<div class="tw-empty">No clicks yet. The loop writes them here as it works.</div>`;
+      host.innerHTML = `<div class="tw-empty">Waiting for the loop.</div>`;
       return;
     }
-    host.innerHTML = rows.map((a) => `<div class="tw-chip" style="--c:${esc(a.color)}">
-      <span class="who">${esc((a.id || "").split("-")[0])}</span>
-      <span>${esc(a.id)} ${esc(a.text)}${a.symbol ? " · " + esc(a.symbol) : ""}</span>
-    </div>`).join("");
+    host.innerHTML = rows.map((a) => {
+      const code = (a.role && {scanner:"SCN",chain:"CHN",dev:"DEV",meme:"MEM",analyst:"ANA",brain:"BRN",risk:"RSK",executor:"EXE",broker:"EXE"}[a.role])
+        || (a.id || "").split("-")[0] || "";
+      const label = a.label || a.text || "";
+      return `<div class="tw-chip" style="--c:${esc(a.color)}">
+      <span class="who">${esc(code)}</span>
+      <span>${esc(label)}</span>
+    </div>`;
+    }).join("");
     host.scrollTop = host.scrollHeight;
   }
 
@@ -355,39 +332,28 @@
       collCard.classList.toggle("is-ok", coll === 0);
       collCard.classList.toggle("is-bad", coll > 0);
     }
-    const parked = d.holder_name ? ("cursor · " + d.holder_name) : "cursor parked";
+    const parked = d.running ? "Paper loop running" : "Paper loop paused";
     setTxt("twParked", parked);
     const next = root.querySelector("#twNext");
-    if (d.next_name) {
-      next.hidden = false;
-      const agent = (d.agents || []).find((a) => a.id === d.next);
-      next.style.setProperty("--c", agent ? agent.color : "#c084fc");
-      root.querySelector("#twNextText").textContent = "next " + d.next_name;
-    } else {
-      next.hidden = true;
+    if (next) {
+      if (d.next_name) {
+        next.hidden = false;
+        const agent = (d.agents || []).find((a) => a.id === d.next);
+        next.style.setProperty("--c", agent ? agent.color : "#c084fc");
+        const nt = root.querySelector("#twNextText");
+        if (nt) nt.textContent = "next " + d.next_name;
+      } else {
+        next.hidden = true;
+      }
     }
-    const tok = d.token;
-    root.querySelector("#twSym").textContent = tok && tok.symbol ? tok.symbol : "—";
-    root.querySelector("#twMcap").textContent = tok ? mcap(tok.mcap_usd) : "—";
-    const usd = lastUsd(d);
-    root.querySelector("#twAmt").textContent = usd == null ? "$0" : money(usd);
-    const buy = root.querySelector("#twBuy");
-    buy.textContent = tok && tok.symbol ? ("Buy " + tok.symbol) : "Paper";
-    buy.title = "The paper loop clicks this. Nothing on this screen sends an order.";
     paintAgents(d);
     paintQueue(d);
-    paintLog(d);
-    paintPositions(d);
-    paintTabs();
-    paintTokenBody();
     paintClock();
-    const foot = d.running ? "Paper loop running" : "Paper loop paused";
-    const cyc = d.cycle ? " · cycle " + d.cycle : "";
-    root.querySelector("#twFoot").textContent = (d.demo ? "Sample night · book untouched · " : "") + foot + cyc;
-    if (tok && tok.mint && tokenTab === "chart") loadChart(tok.mint);
-    else if (tok && tok.mint && tok.mint !== chartMint) {
-      chartMint = "";
-      chartBars = null;
+    const footEl = root.querySelector("#twFoot");
+    if (footEl) {
+      const foot = d.running ? "Paper loop running" : "Paper loop paused";
+      const cyc = d.cycle ? " · cycle " + d.cycle : "";
+      footEl.textContent = (d.demo ? "Sample night · book untouched · " : "") + foot + cyc;
     }
   }
 

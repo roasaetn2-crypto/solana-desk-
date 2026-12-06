@@ -944,7 +944,7 @@ function maybeConfetti(s) {
 }
 
 
-/* ---------- Grok Wheel home (read-only; never places an order) ---------- */
+/* ---------- Desk home (read-only; never places an order) ---------- */
 const WHEEL_REJECTS = [
   "free_rejects", "chain_rejects", "dev_rejects", "meme_rejects",
   "risk_rejects", "sec_rejects", "guard_rejects", "floor_rejects",
@@ -1216,8 +1216,10 @@ function renderWheel(s) {
   $("wheelConv").textContent = wheelConviction(s);
 
   const active = wheelActiveSeat(s);
-  document.querySelectorAll("#wheelRing .wheel-seat").forEach((el) => {
-    el.classList.toggle("is-active", !!active && el.dataset.seat === active);
+  document.querySelectorAll("#deskSeats .desk-seat").forEach((el) => {
+    const on = !!active && (el.dataset.seat === active ||
+      (el.dataset.seat === "broker" && active === "executor"));
+    el.classList.toggle("is-active", on);
   });
 
   const action = $("wheelAction");
@@ -1248,12 +1250,12 @@ function renderWheel(s) {
     }
   } else {
     const last = wheelFocus(s);
-    if (main) main.textContent = last && last.symbol ? ("Last $" + last.symbol) : "Waiting for the wheel";
+    if (main) main.textContent = last && last.symbol ? ("Last $" + last.symbol) : "Waiting for a token";
     if (sub) sub.textContent = "PAPER · flat · status only, no order button";
     if (action) action.classList.add("is-flat");
     if (posEl) {
       posEl.classList.remove("has-pos");
-      posEl.textContent = "Flat, waiting for the wheel";
+      posEl.textContent = "Flat, waiting for a token";
     }
   }
 

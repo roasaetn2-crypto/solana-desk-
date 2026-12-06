@@ -15,6 +15,7 @@ Demo replay is off unless an operator turns it on. It never writes the book.
 """
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections import deque
@@ -26,6 +27,8 @@ from contextlib import contextmanager
 WATCH_S = 8.5 * 3600
 
 ROLES = ("scanner", "analyst", "brain", "executor", "risk")
+# Pipeline seats that have real counters. Not all hold the cursor.
+PIPE_ROLES = ("scanner", "chain", "dev", "meme", "analyst", "brain", "executor", "risk")
 
 # Risk outranks everyone. This is display priority for "who's next", matching
 # the loop, which already runs stops before new entries. It does not reorder
@@ -35,6 +38,12 @@ PRIORITY = ("risk", "executor", "brain", "analyst", "scanner")
 ROLE_META = {
     "scanner": {"name": "Scanner", "job": "finds coins", "code": "SCN",
                 "color": "#3ddc97", "head": "market"},
+    "chain": {"name": "Chain", "job": "checks the mint", "code": "CHN",
+              "color": "#7aa2ff", "head": "research"},
+    "dev": {"name": "Dev", "job": "checks the creator", "code": "DEV",
+            "color": "#ffb15a", "head": "reviewer"},
+    "meme": {"name": "Meme", "job": "scores the story", "code": "MEM",
+             "color": "#ff8fb8", "head": "lead"},
     "analyst": {"name": "Analyst", "job": "takes coins apart", "code": "ANA",
                 "color": "#c084fc", "head": "strategist"},
     "brain": {"name": "Brain", "job": "sizes the buy", "code": "BRN",
@@ -48,12 +57,48 @@ ROLE_META = {
 _REJECT_ROLE = {
     "scanner": "scanner",
     "scan": "scanner",
+    "chain": "chain",
+    "dev": "dev",
+    "devcheck": "dev",
+    "meme": "meme",
+    "analyst": "analyst",
     "risk": "risk",
     "signal": "risk",
     "confirm": "risk",
     "rulebook": "risk",
     "guard": "risk",
     "security": "risk",
+    "floor": "risk",
+}
+
+STAGE_SEAT = {
+    "scanner": "scanner", "scan": "scanner",
+    "chain": "chain", "dev": "dev", "devcheck": "dev", "meme": "meme",
+    "analyst": "analyst", "thesis": "analyst", "signal": "analyst",
+    "trigger": "analyst", "dip": "analyst",
+    "brain": "brain", "dialogue": "brain",
+    "risk": "risk", "guard": "risk", "rulebook": "risk",
+    "security": "risk", "confirm": "risk", "floor": "risk",
+    "broker": "broker", "executor": "broker", "entry": "broker", "exit": "broker",
+}
+
+REASON_LABELS = {
+    "age": "age",
+    "mcap": "market cap",
+    "market cap": "market cap",
+    "liquidity": "liquidity",
+    "liq": "liquidity",
+    "volume": "volume",
+    "vol": "volume",
+    "trades": "trades per hour",
+    "trades_per_hour": "trades per hour",
+    "style": "lane",
+    "score": "score",
+    "dev": "dev",
+    "holders": "holders",
+    "honeypot": "honeypot",
+    "mint": "mint authority",
+    "freeze": "freeze authority",
 }
 
 # Reference-night replay. Fed through the same cursor recorder as live clicks,
@@ -109,16 +154,175 @@ def _clip(value, n: int = 96) -> str:
     return text[:n]
 
 
+def reason_label(reason: str) -> str:
+    raw = " ".join(str(reason or "").split())
+    if not raw:
+        return "filter"
+    key = raw.lower().replace("-", "_")
+    if key in REASON_LABELS:
+        return REASON_LABELS[key]
+    # Keep a long real reason ("ticket $1.50 below fee floor") as-is.
+    if len(raw) > 18 or " " in raw:
+        return raw
+    return raw.replace("_", " ")
+
+
+def format_log_line(text: str = "", *, symbol: str = "", reason: str = "",
+                    source: str = "", message: str = "") -> str:
+    """One readable sentence for the Live tab's single log.
+
+    "cut mcap · LAURA" becomes "Skipped LAURA: market cap".
+    """
+    verb = " ".join(str(text or "").split())
+    name = _sym(symbol)
+    why = reason_label(reason) if reason else ""
+    low = verb.lower()
+
+    if low.startswith("cut ") or (reason and "cut" in low):
+        why = why or reason_label(verb[4:].split("·")[0] if low.startswith("cut ") else reason)
+        return f"Skipped {name}: {why}" if name else f"Skipped: {why}"
+    if low.startswith("open new pairs"):
+        src = source or (verb.split("·", 1)[1].strip() if "·" in verb else "")
+        pretty = {
+            "geckoterminal": "GeckoTerminal", "gecko": "GeckoTerminal",
+            "pumpportal": "PumpPortal", "dexscreener": "DexScreener",
+        }.get(src.lower(), src)
+        return f"Scanning new pairs ({pretty})" if pretty else "Scanning new pairs"
+    import re
+    m = re.match(r"^guards?\s+(\d+)\s+stops?$", low)
+    if m:
+        n = m.group(1)
+        return f"Watching {n} stop" + ("" if n == "1" else "s")
+    if low.startswith("click buy"):
+        return (f"Bought {name}" + (f" {verb[9:].strip()}" if len(verb) > 9 else "")).strip()
+    if low.startswith("click sell"):
+        rest = verb[10:].strip()
+        return (f"Sold {name}" + (f" {rest}" if rest else "")).strip()
+    if name and name.lower() not in low:
+        return f"{verb} · {name}" if verb else name
+    return verb or (message and " ".join(str(message).split())[:96]) or "—"
+
+
+def _is_trade_line(text: str, role: str | None = None) -> bool:
+    low = " ".join(str(text or "").split()).lower()
+    if role in ("executor", "broker"):
+        return True
+    return low.startswith("click buy") or low.startswith("click sell")
+
+
+def desk_log(actions) -> list[dict]:
+    """Cursor actions for the one Live log: no buy/sell (those live in Fills)."""
+    rows = []
+    seen = set()
+    for a in actions or []:
+        if _is_trade_line(a.get("text") or "", a.get("role")):
+            continue
+        label = format_log_line(
+            a.get("text") or "", symbol=a.get("symbol") or "",
+            reason=a.get("reason") or "", source=a.get("source") or "",
+        )
+        key = a.get("id") or f"{a.get('ts')}|{label}"
+        if key in seen:
+            continue
+        seen.add(key)
+        item = dict(a)
+        item["label"] = label
+        rows.append(item)
+    return rows[-40:]
+
+
+FUNNEL_REJECTS = (
+    "free_rejects", "chain_rejects", "dev_rejects", "meme_rejects",
+    "risk_rejects", "sec_rejects", "guard_rejects", "floor_rejects",
+    "signal_rejects", "rulebook_rejects", "shadow_blocks",
+)
+
+
+def funnel_counts(stats: dict | None) -> dict:
+    st = stats or {}
+    blocked = 0
+    has = False
+    for k in FUNNEL_REJECTS:
+        if st.get(k) is not None:
+            blocked += int(st.get(k) or 0)
+            has = True
+    return {
+        "scanned": st.get("seen"),
+        "signals": st.get("analyst_calls"),
+        "passed": st.get("entries"),
+        "blocked": blocked if has else None,
+    }
+
+
+def active_seat(events=None, *, open_count: int = 0, running: bool = False) -> str | None:
+    if open_count:
+        return "executor"
+    ev = (list(events)[0] if events else None) or {}
+    stage = ev.get("stage") or ""
+    kind = ev.get("kind") or ""
+    if stage in STAGE_SEAT:
+        return STAGE_SEAT[stage]
+    if kind in STAGE_SEAT:
+        return STAGE_SEAT[kind]
+    if running:
+        return "scanner"
+    return None
+
+
+def seat_roster(stats: dict | None, *, clicks: dict | None = None,
+                running: bool = False, active: str | None = None) -> list[dict]:
+    """Compact Live-tab rows: real counters only, no log lines, no fake waits."""
+    st = stats or {}
+    clicks = clicks or {}
+
+    def n(*keys):
+        return sum(int(st.get(k) or 0) for k in keys)
+
+    def row(id_, metric, count):
+        meta = ROLE_META[id_]
+        on = active == id_ or (id_ == "executor" and active in ("executor", "broker"))
+        badge = "now" if on else ("idle" if running and count == 0 and id_ in ("analyst", "brain", "broker") else "ready")
+        if on:
+            badge = "now"
+        return {
+            "id": id_,
+            "name": meta["name"],
+            "color": meta["color"],
+            "head": meta["head"],
+            "metric": metric,
+            "count": count,
+            "badge": badge,
+            "active": on,
+        }
+
+    scan_skip = n("free_rejects")
+    risk_n = n("risk_rejects", "sec_rejects", "guard_rejects", "floor_rejects",
+               "signal_rejects", "rulebook_rejects")
+    brain_n = int(clicks.get("brain") or 0)
+    entries = n("entries")
+    exits = n("exits")
+    return [
+        row("scanner", f"{n('seen')} scanned · {scan_skip} skipped", n("seen")),
+        row("chain", f"{n('chain_rejects')} cuts", n("chain_rejects")),
+        row("dev", f"{n('dev_rejects')} cuts", n("dev_rejects")),
+        row("meme", f"{n('meme_rejects')} cuts", n("meme_rejects")),
+        row("analyst", f"{n('analyst_calls')} signals", n("analyst_calls")),
+        row("brain", f"{brain_n} sized", brain_n),
+        row("risk", f"{risk_n} blocked", risk_n),
+        row("executor", f"{entries} passed · {exits} exits", entries + exits),
+    ]
+
+
 class Tower:
     """In-memory cursor log. One instance per process; safe to call from the loop."""
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.seq = {role: 0 for role in ROLES}
-        self.clicks = {role: 0 for role in ROLES}
-        self.holds = {role: 0 for role in ROLES}
-        self.waits = {role: deque(maxlen=60) for role in ROLES}
-        self.sparks = {role: deque([0.0] * 16, maxlen=16) for role in ROLES}
+        self.seq = {role: 0 for role in PIPE_ROLES}
+        self.clicks = {role: 0 for role in PIPE_ROLES}
+        self.holds = {role: 0 for role in PIPE_ROLES}
+        self.waits = {role: deque(maxlen=60) for role in PIPE_ROLES}
+        self.sparks = {role: deque([0.0] * 16, maxlen=16) for role in PIPE_ROLES}
         self.actions = deque(maxlen=80)
         self.readback = deque(maxlen=60)
         self.last = {}
@@ -138,11 +342,11 @@ class Tower:
     def reset(self) -> None:
         """Drop the feed. Does not turn demo on, and does not touch the book."""
         with self.lock:
-            self.seq = {role: 0 for role in ROLES}
-            self.clicks = {role: 0 for role in ROLES}
-            self.holds = {role: 0 for role in ROLES}
-            self.waits = {role: deque(maxlen=60) for role in ROLES}
-            self.sparks = {role: deque([0.0] * 16, maxlen=16) for role in ROLES}
+            self.seq = {role: 0 for role in PIPE_ROLES}
+            self.clicks = {role: 0 for role in PIPE_ROLES}
+            self.holds = {role: 0 for role in PIPE_ROLES}
+            self.waits = {role: deque(maxlen=60) for role in PIPE_ROLES}
+            self.sparks = {role: deque([0.0] * 16, maxlen=16) for role in PIPE_ROLES}
             self.actions.clear()
             self.readback.clear()
             self.last.clear()
@@ -300,12 +504,14 @@ class Tower:
         mint = ev.get("mint")
         if kind == "scan":
             source = ev.get("source") or "feed"
-            self.click("scanner", f"open new pairs · {source}", symbol=symbol, mint=mint)
+            self.click("scanner", format_log_line("open new pairs", source=source),
+                       symbol=symbol, mint=mint, source=source)
             return
         if kind == "reject":
             role = _REJECT_ROLE.get(stage, "analyst")
             reason = ev.get("reason") or stage or "cut"
-            self.click(role, f"cut {reason}", symbol=symbol, mint=mint)
+            self.click(role, format_log_line("cut " + str(reason), symbol=symbol, reason=reason),
+                       symbol=symbol, mint=mint, reason=reason)
             return
         if kind == "thesis":
             verdict = ev.get("verdict") or "thesis"
@@ -381,7 +587,8 @@ class Tower:
     # -- snapshot --------------------------------------------------------
     def snapshot(self, *, equity: float, day_pnl: float, start_equity: float,
                  positions: list, running: bool, started_at: float, mode: str,
-                 cycle: int, now: float | None = None) -> dict:
+                 cycle: int, now: float | None = None,
+                 stats: dict | None = None, events=None, open_count: int = 0) -> dict:
         now = time.time() if now is None else float(now)
         with self.lock:
             demo = self.demo_on
@@ -411,10 +618,21 @@ class Tower:
             view["span_label"] = "overnight"
             if done:
                 view["window"]["progress"] = 1.0
+            view["log"] = desk_log(played.actions)
             return view
-        return self._view(equity=equity, day_pnl=day_pnl, start_equity=start_equity,
+        view = self._view(equity=equity, day_pnl=day_pnl, start_equity=start_equity,
                           positions=positions, running=running, started_at=started_at,
                           mode=mode, cycle=cycle, now=now, demo=False)
+        with self.lock:
+            clicks = dict(self.clicks)
+            actions = list(self.actions)
+        view["log"] = desk_log(actions)
+        if stats is not None:
+            act = active_seat(events, open_count=int(open_count or 0), running=bool(running))
+            view["agents"] = seat_roster(stats, clicks=clicks, running=bool(running), active=act)
+            view["active_seat"] = act
+            view["funnel"] = funnel_counts(stats)
+        return view
 
     def _view(self, *, equity, day_pnl, start_equity, positions, running,
               started_at, mode, cycle, now, demo=False) -> dict:
@@ -484,6 +702,7 @@ class Tower:
             "readback": readback[-40:],
             "token": token,
             "positions": rows,
+            "log": desk_log(actions),
             "pnl": {
                 "start": round(start_eq, 2),
                 "equity": round(eq, 2),

@@ -206,3 +206,71 @@ class TowerRoute(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LiveDeskFeatures(unittest.TestCase):
+    def test_format_log_line_skips_are_readable(self):
+        self.assertEqual(
+            tower.format_log_line("cut mcap", symbol="LAURA"),
+            "Skipped LAURA: market cap",
+        )
+        self.assertEqual(
+            tower.format_log_line("open new pairs · geckoterminal", source="geckoterminal"),
+            "Scanning new pairs (GeckoTerminal)",
+        )
+        self.assertEqual(tower.format_log_line("guards 3 stops"), "Watching 3 stops")
+        self.assertEqual(tower.format_log_line("guards 1 stop"), "Watching 1 stop")
+
+    def test_desk_log_drops_buys_and_keeps_scans(self):
+        rows = tower.desk_log([
+            {"id": "SCN-001", "role": "scanner", "text": "cut mcap", "symbol": "LAURA"},
+            {"id": "EXE-001", "role": "executor", "text": "click Buy $12.00", "symbol": "WIF"},
+            {"id": "SCN-002", "role": "scanner", "text": "open new pairs · geckoterminal"},
+        ])
+        labels = [r["label"] for r in rows]
+        self.assertEqual(labels, [
+            "Skipped LAURA: market cap",
+            "Scanning new pairs (GeckoTerminal)",
+        ])
+
+    def test_funnel_and_roster_use_real_counters(self):
+        stats = {
+            "seen": 40, "free_rejects": 12, "analyst_calls": 3, "entries": 1,
+            "exits": 1, "chain_rejects": 4, "dev_rejects": 2, "meme_rejects": 1,
+            "risk_rejects": 2, "floor_rejects": 1,
+        }
+        funnel = tower.funnel_counts(stats)
+        self.assertEqual(funnel["scanned"], 40)
+        self.assertEqual(funnel["signals"], 3)
+        self.assertEqual(funnel["passed"], 1)
+        self.assertEqual(funnel["blocked"], 12 + 4 + 2 + 1 + 2 + 1)
+        rows = tower.seat_roster(stats, clicks={"brain": 2}, running=True, active="scanner")
+        by_id = {r["id"]: r for r in rows}
+        self.assertEqual(by_id["scanner"]["metric"], "40 scanned · 12 skipped")
+        self.assertTrue(by_id["scanner"]["active"])
+        self.assertEqual(by_id["scanner"]["badge"], "now")
+        self.assertEqual(by_id["analyst"]["metric"], "3 signals")
+        self.assertEqual(by_id["risk"]["metric"], "3 blocked")
+        self.assertEqual(by_id["executor"]["metric"], "1 passed · 1 exits")
+        for r in rows:
+            self.assertNotIn("line", r)
+            self.assertNotIn("avg_wait_s", r)
+            self.assertNotIn("job", r)
+
+    def test_active_seat_prefers_an_open_position(self):
+        self.assertEqual(tower.active_seat([], open_count=1, running=True), "executor")
+        self.assertEqual(tower.active_seat([], open_count=0, running=True), "scanner")
+        self.assertIsNone(tower.active_seat([], open_count=0, running=False))
+
+    def test_snapshot_log_omits_executor_clicks(self):
+        t = Tower()
+        t.click("scanner", "cut mcap", symbol="LAURA")
+        t.click("executor", "click Buy $12.00", symbol="WIF", usd=12)
+        view = t.snapshot(equity=50, day_pnl=0, start_equity=50, positions=[],
+                          running=True, started_at=time.time(), mode="paper", cycle=1,
+                          stats={"seen": 4, "entries": 1})
+        self.assertTrue(any(r.get("label") == "Skipped LAURA: market cap" for r in view["log"]))
+        self.assertFalse(any(r.get("role") == "executor" for r in view["log"]))
+        self.assertEqual(view["funnel"]["scanned"], 4)
+        self.assertEqual(view["active_seat"], "scanner")
+        self.assertEqual(view["agents"][0]["metric"], "4 scanned · 0 skipped")

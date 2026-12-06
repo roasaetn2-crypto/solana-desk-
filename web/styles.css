@@ -1091,9 +1091,9 @@ body.desk-page { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); 
      app to see) sat below the fold. This flips it: the hero card is first, then
      the four metrics become a swipeable strip, then the book. Everything else
      keeps its natural order underneath. */
-  .col-center > * { order: 5; }
+  .col-center > * { order: 6; }
   .col-center > .hero { order: 1; }
-  .col-center > .kpis { order: 2; }
+  .col-center > #towerView { order: 2; }
   .col-center > #posPanel { order: 3; }
   .col-center > #activitySec { order: 4; }
   .col-center > .buy-banner { order: 5; }
@@ -1121,6 +1121,14 @@ body.desk-page { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); 
 
 /* The equity curve now lives in the Live column beside the panels, so it gets
    the same surface as them instead of floating as a full-bleed section. */
+.col-center { display: flex; flex-direction: column; }
+.col-center > * { order: 6; }
+.col-center > .hero { order: 1; }
+.col-center > #towerView { order: 2; }
+.col-center > #posPanel { order: 3; }
+.col-center > #activitySec { order: 4; }
+.col-center > .buy-banner { order: 5; }
+
 .col-center .hero {
   background: linear-gradient(180deg, var(--panel), var(--bg-2));
   border: 1px solid var(--border);
@@ -1181,7 +1189,7 @@ body.desk-page { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); 
   .pill.live .dot, .btn, .desk-tab { animation: none; transition: none; }
 }
 
-/* ---------- Grok Wheel home (read-only paper dashboard) ---------- */
+/* ---------- Desk home (read-only paper trading view) ---------- */
 .col-desk { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .wheel-hero { text-align: left; padding: 4px 2px 0; }
 .wheel-kicker {
@@ -1214,64 +1222,65 @@ body.desk-page { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); 
 .wheel-meta #wheelWL { font-weight: 600; color: var(--text); }
 .wheel-meta .dot-sep { color: var(--muted-2); }
 
-.grok-wheel {
-  position: relative;
-  width: min(340px, 100%);
-  aspect-ratio: 1;
-  margin: 4px auto 2px;
+.desk-hero-top {
+  display: flex; align-items: flex-start; gap: 12px;
 }
-.wheel-ring, .wheel-hub { position: absolute; inset: 0; }
-.wheel-hub {
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  pointer-events: none; z-index: 2;
-}
-.wheel-cat {
-  width: 132px; height: 132px;
-  border-radius: 50%;
+.desk-hero-cat {
+  flex: none;
+  width: 64px; height: 64px;
+  border-radius: 16px;
   overflow: hidden;
   background: #0a0d14;
-  box-shadow: 0 0 0 3px #12151e, 0 0 28px rgba(61, 255, 138, 0.22);
+  box-shadow: 0 0 0 2px #12151e, 0 0 18px rgba(61, 255, 138, 0.18);
 }
-.wheel-cat img {
+.desk-hero-cat img {
   width: 100%; height: 100%; object-fit: contain;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
 }
-.wheel-hub-label {
-  margin-top: 6px; font-size: 13px; font-weight: 700;
-  letter-spacing: 0.3px; color: var(--muted);
+.desk-hero-copy { min-width: 0; flex: 1; }
+.desk-seats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
 }
-.wheel-seat {
-  position: absolute;
-  left: 50%; top: 50%;
-  width: 62px;
-  display: flex; flex-direction: column; align-items: center; gap: 3px;
-  transform: translate(-50%, -50%)
-    rotate(calc(var(--i) * 36deg - 90deg))
-    translate(var(--wheel-r, 132px))
-    rotate(calc(90deg - var(--i) * 36deg));
-  z-index: 1;
+.desk-seat {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  margin: 0; padding: 8px 4px 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: inherit;
+  font: inherit;
+  appearance: none;
+  -webkit-appearance: none;
+  opacity: 1; cursor: default;
 }
-.wheel-seat span {
+.desk-seat:disabled { opacity: 1; color: inherit; }
+.desk-seat span {
   font-size: 13px; font-weight: 600; color: var(--muted);
   line-height: 1.15; text-align: center;
 }
-.wheel-seat .px-head, .wheel-seat .seat-glyph {
-  width: 40px; height: 40px; border-radius: 50%;
-  background: var(--panel);
+.desk-seat .px-head, .desk-seat .seat-glyph {
+  width: 32px; height: 32px; border-radius: 50%;
+  background: var(--panel-2);
   border: 2px solid var(--border);
   object-fit: cover;
 }
-.wheel-seat .seat-glyph {
-  display: grid; place-items: center; font-size: 18px;
+.desk-seat .seat-glyph {
+  display: grid; place-items: center; font-size: 15px;
 }
-.wheel-seat.is-active .px-head,
-.wheel-seat.is-active .seat-glyph {
-  border-color: var(--green);
-  box-shadow: 0 0 14px rgba(61, 255, 138, 0.55);
+.desk-seat.is-active {
+  border-color: color-mix(in srgb, var(--green) 65%, var(--border));
   background: var(--green-dim);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--green) 45%, transparent);
 }
-.wheel-seat.is-active span { color: var(--green); }
+.desk-seat.is-active .px-head,
+.desk-seat.is-active .seat-glyph {
+  border-color: var(--green);
+  box-shadow: 0 0 10px rgba(61, 255, 138, 0.45);
+}
+.desk-seat.is-active span { color: var(--green); }
 
 .wheel-action {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -1378,18 +1387,18 @@ body.desk-page { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); 
   .layout[data-tab="desk"] .col-right { display: none; }
   .wheel-body { grid-template-columns: 180px minmax(0, 1fr); }
   .wheel-chart { height: 240px; }
-  .grok-wheel { width: 380px; }
-  .wheel-seat { --wheel-r: 148px; }
+  .desk-hero-cat { width: 72px; height: 72px; }
   .wheel-log { max-height: 320px; }
 }
 @media (max-width: 760px) {
-  .col-desk { gap: 10px; padding-bottom: 88px; }
+  .col-desk { gap: 8px; padding-bottom: 88px; }
   .wheel-balance { font-size: 36px; }
-  .grok-wheel { width: min(252px, calc(100vw - 48px)); }
-  .wheel-seat { --wheel-r: 96px; width: 54px; }
-  .wheel-cat { width: 96px; height: 96px; }
-  .wheel-chart { height: 148px; }
-  .wheel-hub-label { margin-top: 4px; }
+  .desk-hero-cat { width: 56px; height: 56px; border-radius: 14px; }
+  .desk-seats { gap: 5px; }
+  .desk-seat { padding: 7px 2px 5px; }
+  .wheel-chart { height: 128px; }
+  .wheel-action { min-height: 56px; padding: 10px 14px; }
+  .wheel-pos { padding: 10px 14px; }
   /* four tabs on a Pixel 7: keep labels readable (>=13px) and wrapping off */
   .desk-tabs { gap: 4px; padding: 8px 8px; }
   .desk-tab { padding: 8px 10px; font-size: 13px; }

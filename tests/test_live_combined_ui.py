@@ -48,25 +48,30 @@ def test_duplicate_paper_equity_card_is_gone() -> None:
     assert "PAPER EQUITY" not in t
     assert "tw-pnl" not in t
     assert 'id="twEquity"' not in t
-    # Grok Bot cursor card stays below the combined hero
-    assert "cursor parked" in t
+    # Grok Bot log card stays below the combined hero
     assert 'id="twQueue"' in t
+    assert "trader.gif" in t
     # timeline lives on the Live hero, not a second time in the tower shell
     assert 'id="twStart"' not in t
 
 
 def test_agent_log_is_not_shown_again_on_live() -> None:
-    """Fills (trades) and the cursor card (SCN lines) already sit on Live;
-    wheel.log on the Desk tab is the event stream. The Live agent log was a
-    third copy of the same events."""
+    """Live has exactly one log (the Grok Bot queue). Fills stay a trades table.
+    The hidden agent log must stay hidden. Desk keeps its own wheel.log."""
     h = html()
     assert 'id="agentLogPanel"' in h
     c = css()
     block = c.split("#agentLogPanel")[1].split("}", 1)[0]
     assert "display: none" in block
-    # Desk tab still has its own wheel log
-    assert 'id="wheelLog"' in h
-    assert 'id="activityFeed"' in h
+    live = h.split('data-col="live"', 1)[1].split("</main>", 1)[0]
+    assert 'id="wheelLog"' not in live
+    assert 'id="activityFeed"' in live
+    desk = h.split('data-col="desk"', 1)[1].split('data-col="control"', 1)[0]
+    assert 'id="wheelLog"' in desk
+    tjs = tower_js()
+    assert tjs.count('id="twQueue"') == 1
+    assert 'id="twLog"' not in tjs.split("function shell", 1)[-1].split("function paintAgents", 1)[0]
+    assert "READ-BACK" not in tjs
 
 
 def test_feeds_dedupe_by_stable_id() -> None:
@@ -76,8 +81,7 @@ def test_feeds_dedupe_by_stable_id() -> None:
     assert "dedupeFeed(s.activity" in j
     assert "dedupeFeed(s.events" in j
     t = tower_js()
-    assert "dedupeFeed(d.queue" in t
-    assert "dedupeFeed(d.readback" in t
+    assert "dedupeFeed(d.log || d.queue" in t
 
 
 def test_js_dedupe_drops_the_second_copy() -> None:
@@ -112,10 +116,10 @@ def test_goal_tracker_renders_a_dash_when_data_is_missing() -> None:
 
 def test_asset_cache_was_bumped() -> None:
     h = html()
-    assert "styles.css?v=20261207live" in h
-    assert "app.js?v=20261207live" in h
-    assert "tower.js?v=20261207live" in h
-    assert "tower.css?v=20261207live" in h
+    assert "styles.css?v=20261207nowheel" in h
+    assert "app.js?v=20261207nowheel" in h
+    assert "tower.js?v=20261207nowheel" in h
+    assert "tower.css?v=20261207nowheel" in h
 
 
 def test_phone_copy_is_at_least_13px() -> None:
@@ -124,3 +128,18 @@ def test_phone_copy_is_at_least_13px() -> None:
     assert "font-size: 13px" in strip.split(".hero-strip {", 1)[1].split("}", 1)[0]
     assert "font-size: 13px" in c.split(".hero-from {", 1)[1].split("}", 1)[0]
     assert "font-size: 13px" in c.split(".hero-goal-lab {", 1)[1].split("}", 1)[0]
+
+
+def test_live_does_not_copy_desk_trading_widgets() -> None:
+    h = html()
+    live = h.split('data-col="live"', 1)[1].split("</main>", 1)[0]
+    assert 'id="liveFocus"' not in live
+    assert 'id="liveChart"' not in live
+    assert 'id="wheelChart"' not in live
+    assert 'id="wheelSeen"' not in live
+    assert 'id="liveConv"' not in live
+    # Desk keeps the 1m chart and funnel
+    desk = h.split('data-col="desk"', 1)[1].split('data-col="control"', 1)[0]
+    assert 'id="wheelChart"' in desk
+    assert 'id="wheelSeen"' in desk
+    assert 'id="wheelConv"' in desk
