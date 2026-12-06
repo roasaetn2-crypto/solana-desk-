@@ -2135,6 +2135,10 @@ if (researchVisible()) refreshBacktest(true);
 // on top of a slow endpoint is what queued up the requests that OOM'd the
 // 512MB free instance.
 function pollState() {
+  if (document.body.dataset.shell === "dex") {
+    setTimeout(pollState, 8000);
+    return;
+  }
   const started = Date.now();
   Promise.resolve(refresh()).finally(() => {
     const took = Date.now() - started;

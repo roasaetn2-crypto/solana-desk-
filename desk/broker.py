@@ -262,6 +262,11 @@ class PaperBroker:
             if low5 and low5 > fill:
                 self.s["positions"][mint]["entry_candle_low_5m"] = fill
         exits.init_state(self.s["positions"][mint], horizon)
+        dx = self.s["positions"][mint].get("dex_exit")
+        if isinstance(dx, dict) and dx.get("stop_pct") is not None:
+            pos = self.s["positions"][mint]
+            pos["stop_pct"] = float(dx["stop_pct"])
+            pos["stop_price"] = pos["entry"] * (1 - pos["stop_pct"])
         self._save()
         return {"side": "buy", "mint": mint, "symbol": symbol, "qty": qty, "fill": fill,
                 "fee": fee, "fee_detail": fee_info, "ticket_usd": ticket_usd,
@@ -365,7 +370,7 @@ class PaperBroker:
 
     def _exit_signal(self, mint, q, now):
         p = self.s["positions"][mint]
-        return exits.evaluate(p, q, now or time.time())
+        return exits.evaluate(p, q, now or time.time(), prof=p.get("dex_exit"))
 
     def _position_row(self, mint: str, p: dict) -> dict:
         """One position for the dashboard, using the SAME clamped mark as equity.

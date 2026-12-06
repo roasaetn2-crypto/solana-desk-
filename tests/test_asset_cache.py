@@ -34,6 +34,8 @@ def test_asset_version_is_derived_from_the_files(client):
     assert f"styles.css?v={v}" in r.text
     assert f"tower.js?v={v}" in r.text
     assert f"tower.css?v={v}" in r.text
+    assert f"dex.js?v={v}" in r.text
+    assert f"dex.css?v={v}" in r.text
 
 
 def test_hand_edited_versions_are_overwritten(client):
@@ -41,7 +43,7 @@ def test_hand_edited_versions_are_overwritten(client):
     r = client.get("/")
     v = r.headers["x-desk-assets"]
     found = re.findall(
-        r"/static/(?:app\.js|styles\.css|tower\.js|tower\.css)\?v=([^\"']*)", r.text)
+        r"/static/(?:app\.js|styles\.css|tower\.js|tower\.css|dex\.js|dex\.css)\?v=([^\"']*)", r.text)
     assert found, "no versioned asset tags in the shell"
     assert set(found) == {v}, f"stale version leaked: {found}"
 

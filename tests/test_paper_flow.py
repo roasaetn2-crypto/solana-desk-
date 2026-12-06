@@ -8,7 +8,7 @@ from desk import rulebook, settings as st
 
 class PaperFlow(unittest.TestCase):
     def test_flow_moves_the_gates_once_and_can_be_restored(self):
-        keys = list(st.PAPER_FLOW)
+        keys = list(st.paper_flow_payload(0))
         before = {k: st.resolve(k, owner=True).get() for k in keys}
         saved = st._read(st._OVERRIDES, {})
         try:
@@ -57,17 +57,18 @@ class PaperFlowRev2(unittest.TestCase):
         "swing.min_volume_h1_usd": 1_000,
         "scan.min_volume_h1_usd": 1_000,
         "scan.min_mcap_usd": 5_000,
-        "paper.min_ticket_usd": 2.0,
         "risk.max_daily_loss_pct": 0.0,
         "risk.max_daily_loss_usd": 0.0,
     }
 
     def test_rev2_changes_only_liquidity_and_trades_and_keeps_the_rest(self):
-        keys = list(self.TARGETS) + list(self.PRESERVED)
+        keys = list(self.TARGETS) + list(self.PRESERVED) + [
+            "paper.min_ticket_usd", "paper.floor_to_min_ticket"]
         before = {k: st.resolve(k, owner=True).get() for k in keys}
         saved = st._read(st._OVERRIDES, {})
         try:
-            bag = {**self.PRESERVED, **self.AGENT_SET}
+            bag = {**self.PRESERVED, **self.AGENT_SET,
+                   "paper.min_ticket_usd": 2.0, "paper.floor_to_min_ticket": False}
             for k, v in bag.items():
                 s = st.resolve(k, owner=True)
                 cv, _ = s.coerce(v)
@@ -76,9 +77,12 @@ class PaperFlowRev2(unittest.TestCase):
                 "paper_flow": 1,
                 "values": dict(bag),
             })
-            self.assertEqual(sorted(st.paper_flow_payload(1)), sorted(self.TARGETS))
+            expect = {**self.TARGETS, **st.PAPER_FLOW_DELTAS[3]}
+            self.assertEqual(sorted(st.paper_flow_payload(1)), sorted(expect))
             moved = st.apply_paper_flow()
-            self.assertEqual(set(moved), set(self.TARGETS))
+            self.assertEqual(set(moved), set(expect))
+            self.assertEqual(moved["paper.min_ticket_usd"]["new"], 1.0)
+            self.assertTrue(moved["paper.floor_to_min_ticket"]["new"])
             for k, new in self.TARGETS.items():
                 self.assertEqual(moved[k]["old"], self.AGENT_SET[k], k)
                 self.assertEqual(moved[k]["new"], new, k)

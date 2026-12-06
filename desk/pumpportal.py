@@ -44,6 +44,7 @@ RECV_TIMEOUT_S = 30
 
 _lock = threading.Lock()
 _mints: OrderedDict = OrderedDict()                 # mint -> {t, creator, dev_buy_pct}
+_pulse: OrderedDict = OrderedDict()                 # mint -> display fields, never returned by lookup
 _creators: dict[str, deque] = {}                    # creator -> launch timestamps
 _state = {"connected": False, "received": 0, "last_msg": None, "last_activity": None,
           "reconnects": 0, "error": None, "enabled": False}
@@ -80,6 +81,7 @@ def status_label(h: dict | None = None) -> str:
 def reset() -> None:
     with _lock:
         _mints.clear()
+        _pulse.clear()
         _creators.clear()
         _state.update(connected=False, received=0, last_msg=None, last_activity=None,
                       reconnects=0, error=None)
@@ -88,6 +90,30 @@ def reset() -> None:
 def health() -> dict:
     with _lock:
         return {**_state, "tracked": len(_mints), "status": status_label(_state)}
+
+
+def _short_symbol(text) -> str:
+    """A ticker for the Pulse row. Names and URIs stay unread."""
+    if not isinstance(text, str):
+        return ""
+    return "".join(ch for ch in text if ch.isalnum() or ch in "._-")[:12]
+
+
+def _bonding_pct(raw) -> float | None:
+    """Bonding-curve fill from vSolInBondingCurve, when the create message has it.
+
+    pump.fun starts near 30 virtual SOL and migrates near 115. Values above 1000
+    are lamports. Missing or nonsense numbers stay hidden.
+    """
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if v > 1000:
+        v /= 1_000_000_000
+    if v <= 0:
+        return None
+    return round(max(0.0, min(100.0, (v - 30.0) / 85.0 * 100.0)), 1)
 
 
 def ingest(raw, now: float | None = None) -> bool:
@@ -111,8 +137,15 @@ def ingest(raw, now: float | None = None) -> bool:
         with _lock:
             _mints[mint] = {"t": now, "creator": creator, "dev_buy_pct": round(dev_pct, 4)}
             _mints.move_to_end(mint)
+            _pulse[mint] = {
+                "symbol": _short_symbol(msg.get("symbol")),
+                "bonding_pct": _bonding_pct(msg.get("vSolInBondingCurve")),
+                "migrated": False,
+            }
+            _pulse.move_to_end(mint)
             while len(_mints) > MAX_MINTS:
-                _mints.popitem(last=False)
+                old, _ = _mints.popitem(last=False)
+                _pulse.pop(old, None)
             dq = _creators.setdefault(creator, deque(maxlen=50))
             dq.append(now)
             if len(_creators) > MAX_MINTS:           # drop stale creators
@@ -142,6 +175,67 @@ def lookup(mint: str, now: float | None = None) -> dict:
     return {"available": True, "source": "pumpportal", "flags": halve, "block": [],
             "halve": halve, "launched_at": row["t"], "dev_buy_pct": row["dev_buy_pct"],
             "creator_launches_6h": len(recent)}
+
+
+def display(mint: str) -> dict:
+    """Bonding percent and migrated flag for a mint this socket saw. Empty if not."""
+    with _lock:
+        row = _pulse.get(mint) or {}
+        return {"bonding_pct": row.get("bonding_pct"), "migrated": bool(row.get("migrated")),
+                "symbol": row.get("symbol") or ""}
+
+
+def note_migrated(mint: str) -> bool:
+    """Mark a mint we already saw launch, once a pool says it graduated.
+
+    Only mints this socket watched can be marked. Nothing is invented for a
+    mint that never arrived as a create.
+    """
+    if not isinstance(mint, str):
+        return False
+    with _lock:
+        if mint not in _mints:
+            return False
+        row = _pulse.setdefault(mint, {"symbol": "", "bonding_pct": None, "migrated": False})
+        if row.get("migrated"):
+            return False
+        row["migrated"] = True
+        return True
+
+
+def pulse_board(now: float | None = None, limit: int = 80) -> dict:
+    """New pairs, final stretch, and migrated, newest first.
+
+    New pairs are creates that have not migrated. Final stretch is the subset
+    whose create message carried a bonding percent at or above 70. Migrated is
+    only mints note_migrated accepted. Counts are the list lengths.
+    """
+    now = time.time() if now is None else now
+    fresh, stretch, migrated = [], [], []
+    with _lock:
+        items = list(reversed(_mints.items()))
+    for mint, row in items:
+        meta = _pulse.get(mint) or {}
+        rec = {
+            "mint": mint,
+            "symbol": meta.get("symbol") or "",
+            "age_s": max(0, int(now - row["t"])),
+            "dev_pct": round(float(row["dev_buy_pct"]) * 100.0, 2),
+            "bonding_pct": meta.get("bonding_pct"),
+        }
+        if meta.get("migrated"):
+            migrated.append(rec)
+        else:
+            fresh.append(rec)
+            pct = rec["bonding_pct"]
+            if isinstance(pct, (int, float)) and pct >= 70:
+                stretch.append(rec)
+    return {
+        "new": fresh[:limit],
+        "stretch": stretch[:limit],
+        "migrated": migrated[:limit],
+        "counts": {"new": len(fresh), "stretch": len(stretch), "migrated": len(migrated)},
+    }
 
 
 def recent_mints(now: float | None = None, min_age_s: float = 120.0,
