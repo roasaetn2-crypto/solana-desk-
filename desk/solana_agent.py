@@ -1230,6 +1230,7 @@ class SolanaAgent:
                 if not ok:
                     self.stats["risk_rejects"] += 1
                     self.bench.sit(t["mint"], th.verdict if th.verdict != "valid_setup" else "score")
+                    self._note_risk_why(t, th, reason)
                     self.emit("reject", f"{t['symbol']}: risk engine said no ({reason})",
                               stage="risk", reason=reason, symbol=t["symbol"])
                     continue
@@ -1516,6 +1517,22 @@ class SolanaAgent:
             pass
 
     FUNNEL_EVERY = 10
+
+    @staticmethod
+    def _risk_why_key(reason: str) -> str:
+        """A short, number-free key for a risk reject reason, so the funnel can count them."""
+        import re
+        k = re.sub(r"[-+]?\$?\d[\d.,]*%?", "#", str(reason or "unknown")).strip()
+        return "risk:" + re.sub(r"\s+", " ", k)[:48]
+
+    def _note_risk_why(self, t: dict, th, reason: str) -> None:
+        """Say WHY the risk engine said no (stdout + funnel). Read-only: no secrets, no state change."""
+        try:
+            self.funnel[self._risk_why_key(reason)] += 1
+            print(f"[desk] risk: ${t.get('symbol')} no ({reason}) verdict={th.verdict} score={th.score} "
+                  f"liq={t.get('liquidity_usd')} age_min={t.get('age_minutes')}", flush=True)
+        except Exception:
+            pass
 
     def _log_funnel(self, cycle: int) -> None:
         """Every N cycles, one log line: where candidates died, and entries so far. Read-only."""
