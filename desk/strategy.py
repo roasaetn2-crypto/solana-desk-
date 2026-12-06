@@ -372,6 +372,34 @@ def admit(p: dict, *, token: dict, facts: dict, dev: dict, score, lane: str | No
     return {"ok": True, "reason": "checks passed", "ticket_usd": ticket}
 
 
+def size_for_fill(p: dict, *, score_0_to_10, open_positions: int, now: float,
+                  last_entry: float, cash: float, sol_usd: float, floor: float
+                  ) -> tuple[bool, float, str]:
+    """Turn a desk-approved paper setup into the strategy's ticket.
+
+    The analyst score is 0-10. The profile's minimum is 0-100, so a 7 is 70.
+    The SOL size is capped by the cash on the paper book. Live is not handled
+    here.
+    """
+    if p.get("ask"):
+        return False, 0.0, "ask before entry"
+    score = (float(score_0_to_10) if score_0_to_10 is not None else 0.0) * 10.0
+    if score < float(p["min_score"]):
+        return False, 0.0, f"score {score:.0f} below {float(p['min_score']):g}"
+    if int(open_positions) >= int(p["max_positions"]):
+        return False, 0.0, "max positions"
+    if last_entry and now - float(last_entry) < float(p["cooldown_s"]):
+        return False, 0.0, "cooldown"
+    sol = float(sol_usd or 0)
+    if sol <= 0:
+        return False, 0.0, "no SOL price"
+    want = round(float(p["size_sol"]) * sol, 2)
+    sized = min(want, round(float(cash) * 0.9, 2))
+    if sized < float(floor):
+        return False, 0.0, f"paper cash ${float(cash):.2f} cannot cover the ${float(floor):.2f} floor"
+    return True, sized, "strategy size"
+
+
 def mark_entry(now: float | None = None) -> None:
     global _last_paper_entry
     _last_paper_entry = now if now is not None else time.time()

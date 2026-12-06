@@ -90,6 +90,37 @@ class Admit(unittest.TestCase):
         self.assertFalse(strategy.armed())
 
 
+class SizeForFill(unittest.TestCase):
+    def test_a_desk_score_of_7_buys_the_strategy_size_capped_by_cash(self):
+        p = strategy.preset("balanced")
+        ok, ticket, why = strategy.size_for_fill(
+            p, score_0_to_10=7, open_positions=0, now=1_000, last_entry=0,
+            cash=50, sol_usd=100, floor=1.0)
+        self.assertTrue(ok, why)
+        self.assertEqual(ticket, 25.0)
+
+    def test_a_score_of_3_and_a_full_book_do_not_buy(self):
+        p = strategy.preset("balanced")
+        ok, _, why = strategy.size_for_fill(
+            p, score_0_to_10=3, open_positions=0, now=1_000, last_entry=0,
+            cash=50, sol_usd=100, floor=1.0)
+        self.assertFalse(ok)
+        self.assertIn("score", why)
+        ok, _, why = strategy.size_for_fill(
+            p, score_0_to_10=8, open_positions=4, now=1_000, last_entry=0,
+            cash=50, sol_usd=100, floor=1.0)
+        self.assertFalse(ok)
+        self.assertIn("max positions", why)
+
+    def test_cash_under_the_floor_is_refused(self):
+        p = strategy.preset("early")
+        ok, _, why = strategy.size_for_fill(
+            p, score_0_to_10=9, open_positions=0, now=1_000, last_entry=0,
+            cash=0.5, sol_usd=150, floor=1.0)
+        self.assertFalse(ok)
+        self.assertIn("floor", why)
+
+
 class Exits(unittest.TestCase):
     def test_tp1_trail_and_max_hold_follow_the_profile(self):
         pr = strategy.exit_profile(strategy.preset("early"))

@@ -1591,10 +1591,31 @@ class SolanaAgent:
                                           "entry_ema_fast": trig.get("ema_fast_value"),
                                           "entry_ema_slow": trig.get("ema_slow_value")})
                     if self.mode != "live":
+                        from desk import fees as _fees
                         from desk import strategy as _dex_strategy
                         if _dex_strategy.armed():
-                            # Paper entries come from the DualDex strategy profile.
-                            continue
+                            # A setup the desk already approved. Size and exit it
+                            # with the paper strategy. Do not drop the fill.
+                            _ok, _sized, _why = _dex_strategy.size_for_fill(
+                                _dex_strategy.paper(),
+                                score_0_to_10=getattr(th, "score", None),
+                                open_positions=self.broker.open_count(),
+                                now=time.time(),
+                                last_entry=_dex_strategy.last_entry(),
+                                cash=float(self.broker.s.get("cash") or 0),
+                                sol_usd=_fees.sol_price_usd(),
+                                floor=float(PAPER.get("min_ticket_usd") or 0),
+                            )
+                            if not _ok:
+                                self.emit("reject", f"{t['symbol']}: strategy {_why}",
+                                          persona="risk", stage="strategy", reason=_why,
+                                          symbol=t["symbol"], mint=t["mint"])
+                                continue
+                            ticket = _sized
+                            _meta = dict(_meta or {})
+                            _meta["dex_exit"] = _dex_strategy.exit_profile(_dex_strategy.paper())
+                            _meta["strategy"] = _dex_strategy.paper().get("id")
+                            _dex_strategy.mark_entry()
                     fill = self.broker.buy(
                         t["mint"], t["symbol"], ticket, buy_price,
                         horizon=sizes.get("horizon", "swing"),
@@ -1620,6 +1641,7 @@ class SolanaAgent:
                 tag = "LIVE BUY" if self.mode == "live" else "PAPER BUY"
                 self.emit("entry", f"{tag} ${t['symbol']} \u2014 ticket ${ticket} "
                                    f"(score {th.score}/10)",
+                          persona="executor",
                           **{k: fill[k] for k in ("mint", "symbol", "qty", "fill", "ticket_usd")},
                           score=th.score, live=self.mode == "live", tx=fill.get("tx"), **_tg)
                 self._mark_trade("buy", fill, usd=ticket, mcap_usd=t.get("mcap_usd"))
