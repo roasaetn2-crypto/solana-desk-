@@ -47,6 +47,26 @@
   };
 
   const hm = (ms) => new Date(ms).toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit" });
+  const $id = (id) => document.getElementById(id);
+  const feedKey = (row) => {
+    if (row && row.id) return "id:" + row.id;
+    const t = (row && (row.ts || row.time || row.t)) || "";
+    const k = (row && (row.kind || row.level || row.role || row.id)) || "";
+    const msg = (row && (row.text || row.message || row.line)) || "";
+    const sym = (row && (row.symbol || row.mint || "")) || "";
+    return [t, k, msg, sym].join("|");
+  };
+  const dedupeFeed = (rows) => {
+    const out = [];
+    const seen = new Set();
+    (rows || []).forEach((r) => {
+      const k = feedKey(r);
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push(r);
+    });
+    return out;
+  };
 
   function shell() {
     root.innerHTML = `
@@ -55,29 +75,6 @@
         <button type="button" id="twReplay">Replay</button>
       </div>
       <div class="tw">
-        <section class="tw-flight" aria-label="Session timeline">
-          <div class="tw-flight-top">
-            <div class="tw-clock" id="twStart">--:--</div>
-            <div class="tw-track" id="twTrack">
-              <div class="tw-track-line"></div>
-              <div class="tw-plane" id="twPlane" aria-hidden="true">✈</div>
-              <div class="tw-now" id="twNow">--:--</div>
-            </div>
-            <div class="tw-clock" id="twEnd">--:--</div>
-          </div>
-          <div class="tw-flight-sub">
-            <span id="twAgo">Started —</span>
-            <span id="twDone">Done in —</span>
-          </div>
-        </section>
-
-        <section class="tw-stats" aria-label="Cursor stats">
-          <div class="tw-stat"><span class="k">CLICKS</span><span class="v" id="twClicks">0</span></div>
-          <div class="tw-stat"><span class="k">HOLDS</span><span class="v" id="twHolds">0</span></div>
-          <div class="tw-stat"><span class="k">RISK FIRST</span><span class="v" id="twRisk">0</span></div>
-          <div class="tw-stat" id="twCollCard"><span class="k">COLLISIONS</span><span class="v" id="twColl">0</span></div>
-        </section>
-
         <section class="tw-agents" id="twAgents" aria-label="Seats"></section>
 
         <section class="tw-center">
@@ -91,13 +88,6 @@
               </div>
             </div>
             <div class="tw-queue" id="twQueue"></div>
-          </div>
-          <div class="tw-card tw-pnl" id="twPnl">
-            <div class="eye">PAPER EQUITY</div>
-            <div class="big" id="twEquity">$0.00</div>
-            <div class="from" id="twFrom">from $0.00 this session · 1.00x</div>
-            <div class="tw-zero"><span class="n" id="twZero">0</span><span>cursor collisions</span></div>
-            <div class="tw-note">One thread, one cursor. Risk speaks before a new buy. This view never signs and never changes a rule.</div>
           </div>
         </section>
 
@@ -188,7 +178,7 @@
 
   function paintQueue(d) {
     const host = root.querySelector("#twQueue");
-    const rows = d.queue || [];
+    const rows = dedupeFeed(d.queue || []);
     if (!rows.length) {
       host.innerHTML = `<div class="tw-empty">No clicks yet. The loop writes them here as it works.</div>`;
       return;
@@ -202,7 +192,7 @@
 
   function paintLog(d) {
     const host = root.querySelector("#twLog");
-    const rows = d.readback || [];
+    const rows = dedupeFeed(d.readback || []);
     if (!rows.length) {
       host.innerHTML = `<li>Waiting for the paper loop.</li>`;
       return;
@@ -324,17 +314,23 @@
     const span = Math.max(1, end - start);
     const p = Math.max(0, Math.min(1, (now - start) / span));
     const pct = (p * 100).toFixed(2) + "%";
-    const track = root.querySelector("#twTrack");
+    const track = $id("twTrack");
     if (track) track.style.setProperty("--p", pct);
-    root.querySelector("#twStart").textContent = hm(start);
-    root.querySelector("#twEnd").textContent = hm(end);
-    const nowEl = root.querySelector("#twNow");
-    nowEl.textContent = hm(now);
-    // The floating time sits on the start or end clock when the plane is at either end.
-    nowEl.style.opacity = (p < 0.1 || p > 0.9) ? "0" : "1";
-    root.querySelector("#twAgo").innerHTML = "Started <b>" + rel((now - start) / 1000) + "</b> ago";
+    const startEl = $id("twStart");
+    const endEl = $id("twEnd");
+    if (startEl) startEl.textContent = hm(start);
+    if (endEl) endEl.textContent = hm(end);
+    const nowEl = $id("twNow");
+    if (nowEl) {
+      nowEl.textContent = hm(now);
+      // The floating time sits on the start or end clock when the plane is at either end.
+      nowEl.style.opacity = (p < 0.1 || p > 0.9) ? "0" : "1";
+    }
+    const ago = $id("twAgo");
+    if (ago) ago.innerHTML = "Started <b>" + rel((now - start) / 1000) + "</b> ago";
     const left = (end - now) / 1000;
-    root.querySelector("#twDone").innerHTML = left <= 0 ? "<b>Landed</b>" : "Done in <b>" + rel(left) + "</b>";
+    const done = $id("twDone");
+    if (done) done.innerHTML = left <= 0 ? "<b>Landed</b>" : "Done in <b>" + rel(left) + "</b>";
   }
 
   function paint(d) {
@@ -348,16 +344,19 @@
       banner.hidden = true;
       root.querySelector("#twDemo").textContent = "Play sample night";
     }
-    root.querySelector("#twClicks").textContent = Number(d.clicks || 0).toLocaleString("en-US");
-    root.querySelector("#twHolds").textContent = Number(d.holds || 0).toLocaleString("en-US");
-    root.querySelector("#twRisk").textContent = Number(d.risk_first || 0).toLocaleString("en-US");
+    const setTxt = (id, v) => { const n = $id(id); if (n) n.textContent = v; };
+    setTxt("twClicks", Number(d.clicks || 0).toLocaleString("en-US"));
+    setTxt("twHolds", Number(d.holds || 0).toLocaleString("en-US"));
+    setTxt("twRisk", Number(d.risk_first || 0).toLocaleString("en-US"));
     const coll = Number(d.collisions || 0);
-    root.querySelector("#twColl").textContent = String(coll);
-    root.querySelector("#twCollCard").classList.toggle("is-ok", coll === 0);
-    root.querySelector("#twCollCard").classList.toggle("is-bad", coll > 0);
-    root.querySelector("#twZero").textContent = String(coll);
+    setTxt("twColl", String(coll));
+    const collCard = $id("twCollCard");
+    if (collCard) {
+      collCard.classList.toggle("is-ok", coll === 0);
+      collCard.classList.toggle("is-bad", coll > 0);
+    }
     const parked = d.holder_name ? ("cursor · " + d.holder_name) : "cursor parked";
-    root.querySelector("#twParked").textContent = parked;
+    setTxt("twParked", parked);
     const next = root.querySelector("#twNext");
     if (d.next_name) {
       next.hidden = false;
@@ -367,14 +366,6 @@
     } else {
       next.hidden = true;
     }
-    const pnl = d.pnl || {};
-    const up = Number(pnl.equity || 0) + 1e-9 >= Number(pnl.start || 0);
-    root.querySelector("#twPnl").classList.toggle("is-down", !up);
-    root.querySelector("#twEquity").textContent = money(pnl.equity);
-    const mult = Number(pnl.multiple || 0);
-    const m = (mult >= 10 ? mult.toFixed(1) : mult.toFixed(2)) + "x";
-    root.querySelector("#twFrom").textContent =
-      "from " + money(pnl.start) + " " + (d.span_label || "this session") + " · " + m;
     const tok = d.token;
     root.querySelector("#twSym").textContent = tok && tok.symbol ? tok.symbol : "—";
     root.querySelector("#twMcap").textContent = tok ? mcap(tok.mcap_usd) : "—";

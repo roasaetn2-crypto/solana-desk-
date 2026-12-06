@@ -659,11 +659,67 @@ function drawEquity(s) {
   }
 }
 
+function feedKey(row) {
+  if (!row) return "";
+  if (row.id) return "id:" + row.id;
+  const t = row.time || row.ts || row.t || "";
+  const k = row.kind || row.type || row.level || "";
+  const msg = row.message || row.text || row.reason || "";
+  const mint = row.mint || row.symbol || "";
+  return [t, k, msg, mint].join("|");
+}
+function dedupeFeed(rows) {
+  const out = [];
+  const seen = new Set();
+  (rows || []).forEach((r) => {
+    const k = feedKey(r);
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(r);
+  });
+  return out;
+}
+function positionsEmptyCopy(s) {
+  if (s && s.running) return "No open positions. The loop is running.";
+  if (s && s.cycle) return "No open positions. The loop is paused.";
+  return "No open positions.";
+}
+function renderTradesGoal(s) {
+  const lab = $("heroGoalCount");
+  const bar = $("heroGoalBar");
+  if (!lab) return;
+  const g = s && s.trades_last_24h;
+  if (!g || g.missing || g.count == null || !isFinite(Number(g.count))) {
+    lab.textContent = "—";
+    if (bar) bar.style.width = "0%";
+    return;
+  }
+  const n = Number(g.count);
+  const goal = Number(g.goal) > 0 ? Number(g.goal) : 50;
+  lab.textContent = String(n);
+  if (bar) bar.style.width = Math.max(0, Math.min(100, (n / goal) * 100)) + "%";
+}
+
 function renderHero(s) {
   const b = s.broker || {};
   const start = Number(s.starting_equity != null ? s.starting_equity : 20);
   const eq = b.equity != null ? Number(b.equity) : start;
-  if ($("heroEquity")) $("heroEquity").textContent = fmtMoney(eq);
+  if ($("heroEquity")) {
+    $("heroEquity").textContent = fmtMoney(eq);
+    const vs = start ? eq - start : 0;
+    $("heroEquity").classList.toggle("neg", vs < 0);
+    $("heroEquity").classList.toggle("pos", vs > 0);
+  }
+  const badge = $("heroPaperBadge");
+  if (badge) {
+    const mode = ((s.execution && s.execution.mode) || "paper").toLowerCase();
+    badge.textContent = mode === "live" ? "LIVE" : "PAPER";
+    badge.classList.toggle("is-live", mode === "live");
+  }
+  if ($("heroFrom")) {
+    $("heroFrom").textContent = "from " + fmtMoney(start) + " this session";
+  }
+  renderTradesGoal(s);
   const pnl = Number(b.day_pnl || 0);
   // Day P&L % is measured against the equity when the day rolled, not the
   // original bankroll. Using starting_equity overstated/understated the daily
@@ -775,7 +831,7 @@ function renderAgents(s) {
 function renderActivity(s) {
   const feed = $("activityFeed");
   const badge = $("activityCount");
-  const rows = s.activity || [];
+  const rows = dedupeFeed(s.activity || []);
   if (badge) badge.textContent = rows.length + (rows.length === 1 ? " trade" : " trades");
   if (!feed) return;
   if (!rows.length) {
@@ -1203,7 +1259,7 @@ function renderWheel(s) {
 
   const log = $("wheelLog");
   if (log) {
-    const ev = s.events || [];
+    const ev = dedupeFeed(s.events || []);
     if (!ev.length) {
       log.innerHTML = '<div class="empty">Waiting for the agent…</div>';
     } else {
@@ -1393,7 +1449,7 @@ function render(s) {
   const pb = $("posCards");
   if (pb) {
     if (!pos.length) {
-      pb.innerHTML = '<div class="empty">No open positions. Start the agent.</div>';
+      pb.innerHTML = '<div class="empty">' + positionsEmptyCopy(s) + '</div>';
     } else {
       pb.innerHTML = pos.map((p) => {
         const cls = p.pnl_pct > 0 ? "pos" : p.pnl_pct < 0 ? "neg" : "";
@@ -1477,7 +1533,7 @@ function render(s) {
   }
 
   // log
-  const ev = s.events || [];
+  const ev = dedupeFeed(s.events || []);
   const log = $("log");
   if (!ev.length) {
     log.innerHTML = '<div class="empty">Waiting for the agent…</div>';

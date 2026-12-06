@@ -75,6 +75,89 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def event_ts(value) -> float | None:
+    """Unix seconds from an ISO timestamp or a unix number. None if missing."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, (int, float)):
+        v = float(value)
+        # ms clocks sometimes show up in older rows
+        if v > 1e12:
+            v = v / 1000.0
+        return v
+    try:
+        s = str(value).strip()
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        return datetime.fromisoformat(s).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def _iso_utc(ts: float) -> str:
+    return datetime.fromtimestamp(float(ts), tz=timezone.utc).isoformat()
+
+
+TRADES_24H_GOAL = 50
+
+
+def trades_last_24h(*, events=None, positions=None, closed=None,
+                    now: float | None = None, goal: int = TRADES_24H_GOAL) -> dict:
+    """Rolling 24h count of real paper entries (fallback: closed trades).
+
+    Returns ``{"count": int|None, "goal": int, "missing": bool}``.
+    ``count`` is None (UI shows "—") only when trades exist but carry no
+    usable timestamps. An empty book is 0, not missing.
+    """
+    now = time.time() if now is None else float(now)
+    cutoff = now - 86400
+    keys: set[tuple] = set()
+
+    def add(t, mint) -> None:
+        u = event_ts(t)
+        if u is None or u < cutoff or u > now + 60:
+            return
+        keys.add((str(mint or ""), round(u)))
+
+    for ev in events or []:
+        if ev.get("kind") == "entry":
+            add(ev.get("time"), ev.get("mint"))
+    for p in positions or []:
+        add(p.get("opened"), p.get("mint"))
+
+    unmatched_closes = []
+    for c in closed or []:
+        if c.get("opened") is not None:
+            add(c.get("opened"), c.get("mint"))
+        else:
+            ct = event_ts(c.get("closed") or c.get("time"))
+            if ct is not None and cutoff <= ct <= now + 60:
+                unmatched_closes.append(c)
+
+    if keys:
+        have = {m for m, _ in keys}
+        for c in unmatched_closes:
+            mint = str(c.get("mint") or "")
+            if mint and mint in have:
+                continue
+            add(c.get("closed") or c.get("time"), c.get("mint"))
+        return {"count": len(keys), "goal": int(goal), "missing": False}
+
+    if unmatched_closes:
+        for c in unmatched_closes:
+            add(c.get("closed") or c.get("time"), c.get("mint"))
+        return {"count": len(keys), "goal": int(goal), "missing": False}
+
+    if (closed or positions) and not keys:
+        # Rows exist but none of them have a timestamp we can use.
+        has_any = bool(closed or positions)
+        timed = any(event_ts(c.get("closed") or c.get("opened") or c.get("time"))
+                    for c in list(closed or []) + list(positions or []))
+        if has_any and not timed:
+            return {"count": None, "goal": int(goal), "missing": True}
+    return {"count": 0, "goal": int(goal), "missing": False}
+
+
 def _demo_links(mint: str) -> dict:
     h = int(hashlib.sha256(mint.encode()).hexdigest(), 16)
     rng = random.Random(h)
@@ -316,52 +399,122 @@ class SolanaAgent:
         except (TypeError, ValueError):
             return None
 
-    def _activity(self, seen: dict) -> list[dict]:
+    def _activity(self, seen: dict, broker: dict | None = None) -> list[dict]:
+        """Trade tape for the Fills card.
+
+        Live events are memory-only, so a restart used to leave Fills empty
+        while the hero still showed closed trades from the ledger. Event rows
+        win; ledger open/closed fills are backfilled around them. Read-only.
+        """
         rows = []
         for ev in self.events:
             if ev.get("kind") not in ("entry", "exit"):
                 continue
-            mint = ev.get("mint")
-            tok = seen.get(mint or "") or {}
-            mcap = tok.get("mcap_usd")
-            row = {
-                "kind": ev["kind"],
-                "symbol": ev.get("symbol"),
-                "mint": mint,
-                "time": ev.get("time"),
-                "reason": ev.get("reason") or ev.get("message"),
-                "seat": "broker",
-                "usd": ev.get("ticket_usd"),
-                "pnl_usd": ev.get("pnl_usd"),
-                "fraction": ev.get("fraction"),
-                "entry": ev.get("entry"),
-                "fill": ev.get("fill"),
-                # How many tokens the fill actually bought. The entry event has
-                # always carried it, but this row dropped it, so the tape could
-                # say "Bought $WIF - $12" and never how much WIF that was. On a
-                # memecoin the token count IS the position: $12 of a 8.8e-7
-                # token is ~13.5M units, and the size of that number is what
-                # tells you whether the fill was sane or a decimals mismatch.
-                "qty": ev.get("qty"),
-                "message": ev.get("message"),
-                "review": ev.get("review"),
-            }
-            if ev.get("kind") == "exit" and row["usd"] is None and ev.get("fill") is not None and ev.get("qty") is not None:
-                row["usd"] = round(float(ev["fill"]) * float(ev["qty"]), 2)
-            if ev.get("entry") and ev.get("fill"):
-                try:
-                    entry = float(ev["entry"])
-                    if entry > 0:
-                        row["mult"] = round(float(ev["fill"]) / entry, 4)
-                except (TypeError, ValueError):
-                    pass
-            if mcap is not None:
-                try:
-                    row["mcap_usd"] = float(mcap)
-                except (TypeError, ValueError):
-                    pass
-            rows.append(row)
+            rows.append(self._activity_row(ev, seen, backfilled=False))
+        if broker:
+            rows.extend(self._ledger_activity_rows(broker, seen, rows))
+            rows.sort(key=lambda r: event_ts(r.get("time")) or 0.0, reverse=True)
         return rows
+
+    def _activity_row(self, ev: dict, seen: dict, *, backfilled: bool) -> dict:
+        mint = ev.get("mint")
+        tok = seen.get(mint or "") or {}
+        mcap = tok.get("mcap_usd")
+        ts = ev.get("time")
+        if isinstance(ts, (int, float)):
+            ts = _iso_utc(ts)
+        row = {
+            "id": ev.get("id") or f"{ev.get('kind')}:{mint or ev.get('symbol') or ''}:{ts or ''}",
+            "kind": ev["kind"],
+            "symbol": ev.get("symbol"),
+            "mint": mint,
+            "time": ts,
+            "reason": ev.get("reason") or ev.get("message"),
+            "seat": "broker",
+            "usd": ev.get("ticket_usd") if ev.get("ticket_usd") is not None else ev.get("usd"),
+            "pnl_usd": ev.get("pnl_usd"),
+            "fraction": ev.get("fraction"),
+            "entry": ev.get("entry"),
+            "fill": ev.get("fill"),
+            # How many tokens the fill actually bought. The entry event has
+            # always carried it, but this row dropped it, so the tape could
+            # say "Bought $WIF - $12" and never how much WIF that was. On a
+            # memecoin the token count IS the position: $12 of a 8.8e-7
+            # token is ~13.5M units, and the size of that number is what
+            # tells you whether the fill was sane or a decimals mismatch.
+            "qty": ev.get("qty"),
+            "message": ev.get("message"),
+            "review": ev.get("review"),
+        }
+        if backfilled:
+            row["backfilled"] = True
+        if ev.get("kind") == "exit" and row["usd"] is None and ev.get("fill") is not None and ev.get("qty") is not None:
+            row["usd"] = round(float(ev["fill"]) * float(ev["qty"]), 2)
+        if ev.get("entry") and ev.get("fill"):
+            try:
+                entry = float(ev["entry"])
+                if entry > 0:
+                    row["mult"] = round(float(ev["fill"]) / entry, 4)
+            except (TypeError, ValueError):
+                pass
+        if mcap is not None:
+            try:
+                row["mcap_usd"] = float(mcap)
+            except (TypeError, ValueError):
+                pass
+        return row
+
+    def _ledger_activity_rows(self, broker: dict, seen: dict, existing: list[dict]) -> list[dict]:
+        """Open and closed ledger fills that the in-memory event log does not have."""
+        def covered(kind: str, mint, t) -> bool:
+            u = event_ts(t)
+            for r in existing:
+                if r.get("kind") != kind or (r.get("mint") or "") != (mint or ""):
+                    continue
+                ru = event_ts(r.get("time"))
+                if u is None or ru is None or abs(ru - u) < 2:
+                    return True
+            return False
+
+        extra = []
+        for p in broker.get("positions") or []:
+            opened = p.get("opened")
+            mint = p.get("mint")
+            if not opened or covered("entry", mint, opened):
+                continue
+            ev = {
+                "kind": "entry",
+                "symbol": p.get("symbol"),
+                "mint": mint,
+                "time": opened,
+                "ticket_usd": p.get("cost"),
+                "entry": p.get("entry"),
+                "fill": p.get("entry"),
+                "qty": p.get("qty"),
+                "reason": "open",
+                "message": "open position",
+            }
+            extra.append(self._activity_row(ev, seen, backfilled=True))
+        for c in broker.get("closed") or []:
+            ts = c.get("closed")
+            mint = c.get("mint")
+            if not ts or covered("exit", mint, ts):
+                continue
+            ev = {
+                "kind": "exit",
+                "symbol": c.get("symbol"),
+                "mint": mint,
+                "time": ts,
+                "pnl_usd": c.get("pnl_usd"),
+                "reason": c.get("reason"),
+                "message": c.get("reason"),
+                "fraction": 1.0,
+                "entry": c.get("entry"),
+                "fill": c.get("fill"),
+                "qty": c.get("qty"),
+            }
+            extra.append(self._activity_row(ev, seen, backfilled=True))
+        return extra
 
     def _latest_realized(self, broker: dict) -> dict | None:
         for c in broker.get("closed") or []:
@@ -2176,7 +2329,14 @@ class SolanaAgent:
                 "curve": {**equity_curve.store_info(),
                           "restored_at_boot": self._curve_loaded},
                 "latest_realized": self._latest_realized(broker),
-                "activity": self._activity(seen)[:60],
+                "activity": self._activity(seen, broker)[:60],
+                # Rolling 24h paper entries for the Live tab goal tracker.
+                # Ledger timestamps, not a guessed number; missing -> UI "—".
+                "trades_last_24h": trades_last_24h(
+                    events=self.events,
+                    positions=broker.get("positions") or [],
+                    closed=list((self.broker.s.get("closed") if self.broker is not None else None) or []),
+                ),
                 # Live view of the shrink-only Groq sizer: on/off, budget left,
                 # and the last dozen decisions. No network, so polling is free.
                 "groq_sizer": groq_sizer.status(),

@@ -1112,8 +1112,8 @@ body.desk-page { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); 
 
 /* Phone-only summary strip under the hero equity figure. */
 .hero-strip {
-  display: none; align-items: center; gap: 7px;
-  margin: 2px 0 8px; font-size: 11px; color: var(--muted);
+  display: none; align-items: center; gap: 7px; flex-wrap: wrap;
+  margin: 2px 0 10px; font-size: 13px; color: var(--muted);
   font-variant-numeric: tabular-nums; letter-spacing: 0.2px;
 }
 .hero-strip b { color: var(--text); font-weight: 700; }
@@ -1129,6 +1129,46 @@ body.desk-page { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); 
   max-width: none;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
 }
+
+.hero-top {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+}
+.hero-equity.neg { color: var(--red); }
+.hero-equity.pos { color: var(--green); }
+.hero-from {
+  margin: 2px 0 8px; font-size: 13px; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.hero-flight { margin: 4px 0 8px; }
+.hero-stats { margin: 0 0 10px; }
+.hero .tw-flight-sub,
+.hero .tw-now,
+.hero .tw-stat .k {
+  font-size: 13px;
+}
+.hero .tw-stat .k {
+  letter-spacing: 0.04em; line-height: 1.2;
+}
+.hero-goal { margin: 0 0 12px; }
+.hero-goal-lab {
+  font-size: 13px; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.hero-goal-lab b { color: var(--text); font-weight: 700; }
+.hero-goal-bar {
+  margin-top: 6px; height: 8px; border-radius: 99px;
+  background: var(--panel-2); border: 1px solid var(--border);
+  overflow: hidden;
+}
+.hero-goal-bar i {
+  display: block; height: 100%; width: 0%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--green), #7affb0);
+  transition: width .3s ease;
+}
+
+/* Same event stream already lives in Fills on this tab and in wheel.log on Desk. */
+#agentLogPanel { display: none; }
 
 /* On a wide screen all three columns are on show, so the tab bar is just a set
    of jump links. Pinning it as well as the header cost 200px of a laptop screen

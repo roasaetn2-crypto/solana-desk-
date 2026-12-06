@@ -12,8 +12,8 @@
   <meta name="apple-mobile-web-app-title" content="Solana Desk" />
   <link rel="manifest" href="/static/manifest.webmanifest" />
   <link rel="apple-touch-icon" href="/static/assets/icon-192.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261115ds" />
-  <link rel="stylesheet" href="/static/tower.css?v=tower" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261207live" />
+  <link rel="stylesheet" href="/static/tower.css?v=20261207live" />
   <link rel="stylesheet" href="/static/ai-chat.css?v=20261112d" />
 </head>
 <body class="desk-page">
@@ -380,7 +380,7 @@
       <div class="panel" id="posPanel">
         <div class="panel-head"><span class="icon">💼</span><h2>Open positions</h2><span class="badge" id="posBadge">0</span></div>
         <div class="panel-body" style="padding: 12px 10px">
-          <div class="pos-cards" id="posCards"><div class="empty">No open positions. Start the agent.</div></div>
+          <div class="pos-cards" id="posCards"><div class="empty">No open positions.</div></div>
         </div>
       </div>
 
@@ -398,13 +398,17 @@
       </div>
 
       <section class="hero" id="hero">
-        <div class="hero-equity" id="heroEquity">$20.00</div>
+        <div class="hero-top">
+          <div class="hero-equity" id="heroEquity">$20.00</div>
+          <span class="paper-badge" id="heroPaperBadge">PAPER</span>
+        </div>
         <div class="hero-pnl" id="heroPnl">
           <span class="pnl-usd" id="heroPnlUsd">$0.00</span>
           <span class="pnl-pct" id="heroPnlPct">0.00%</span>
           <span class="chip" id="heroMult" hidden>1.00x</span>
           <span class="chip realized" id="heroRealized" hidden></span>
         </div>
+        <div class="hero-from" id="heroFrom">from $0.00 this session</div>
         <!-- Phone-only summary strip. On Android the hero is the first thing on
              screen, so the three numbers a scalper checks before anything else
              (how many entries, how many closed, how many still open) belong
@@ -418,6 +422,31 @@
           <span><b id="sumOpen">0</b> open</span>
           <span class="sep">·</span>
           <span><b id="sumWin">—</b> win</span>
+        </div>
+        <div class="tw-flight hero-flight" aria-label="Session timeline">
+          <div class="tw-flight-top">
+            <div class="tw-clock" id="twStart">--:--</div>
+            <div class="tw-track" id="twTrack">
+              <div class="tw-track-line"></div>
+              <div class="tw-plane" id="twPlane" aria-hidden="true">✈</div>
+              <div class="tw-now" id="twNow">--:--</div>
+            </div>
+            <div class="tw-clock" id="twEnd">--:--</div>
+          </div>
+          <div class="tw-flight-sub">
+            <span id="twAgo">Started —</span>
+            <span id="twDone">Done in —</span>
+          </div>
+        </div>
+        <div class="tw-stats hero-stats" aria-label="Cursor stats">
+          <div class="tw-stat"><span class="k">CLICKS</span><span class="v" id="twClicks">0</span></div>
+          <div class="tw-stat"><span class="k">HOLDS</span><span class="v" id="twHolds">0</span></div>
+          <div class="tw-stat"><span class="k">RISK FIRST</span><span class="v" id="twRisk">0</span></div>
+          <div class="tw-stat" id="twCollCard"><span class="k">COLLISIONS</span><span class="v" id="twColl">0</span></div>
+        </div>
+        <div class="hero-goal" id="heroGoal">
+          <div class="hero-goal-lab">Trades last 24h: <b id="heroGoalCount">—</b> / 50</div>
+          <div class="hero-goal-bar" aria-hidden="true"><i id="heroGoalBar"></i></div>
         </div>
         <div class="equity-chart-wrap">
           <canvas class="equity-chart" id="equityChart" width="824" height="280"></canvas>
@@ -450,7 +479,7 @@
         </div>
       </div>
 
-      <div class="panel">
+      <div class="panel" id="agentLogPanel">
         <div class="panel-head"><span class="icon">📜</span><h2>Agent log</h2><span class="badge">live</span></div>
         <div class="panel-body" style="padding: 8px 10px">
           <div class="log" id="log"><div class="empty">Waiting for the agent…</div></div>
@@ -585,8 +614,8 @@
     </div>
   </section>
 
-  <script src="/static/app.js?v=20261115ds"></script>
-  <script src="/static/tower.js?v=tower"></script>
+  <script src="/static/app.js?v=20261207live"></script>
+  <script src="/static/tower.js?v=20261207live"></script>
   <script src="/static/ai-chat.js?v=20261112d"></script>
 </body>
 </html>
