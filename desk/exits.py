@@ -78,7 +78,12 @@ def profile(name: str | None, overrides: dict | None = None) -> dict:
 
 
 def runner_trail(pr: dict) -> float:
-    """Trail for the runner after TP1: the profile's trail, capped by EXITS["runner_trail_pct"]."""
+    """Trail for the runner after TP1: the profile's trail, capped by EXITS["runner_trail_pct"].
+
+    A DualDex strategy stamps its own trail. That number is the one the owner set.
+    """
+    if pr.get("dex_strategy"):
+        return float(pr["trail_pct"])
     cap = EXITS.get("runner_trail_pct")
     return min(pr["trail_pct"], cap) if cap else pr["trail_pct"]
 
@@ -245,7 +250,7 @@ def evaluate(pos: dict, q: dict | None, now: float, prof: dict | None = None) ->
         trail = runner_trail(pr)
         if price <= pos["peak"] * (1 - trail):
             return (1.0, f"trail -{int(round(trail * 100))}% from peak")
-        cap_min = EXITS.get("runner_max_minutes")
+        cap_min = None if pr.get("dex_strategy") else EXITS.get("runner_max_minutes")
         if cap_min:
             half_at = pos.setdefault("half_at", now)   # older runners: the clock starts now
             if (now - half_at) / 60 >= cap_min:
@@ -276,7 +281,8 @@ def evaluate(pos: dict, q: dict | None, now: float, prof: dict | None = None) ->
             pos["stop_price"] = max(pos["stop_price"], be_px)     # only ever up
         floored = "" if tp1_at == pr["tp1_at"] else f" (cost floor; set {pr['tp1_at']:g}x)"
         return (pr["tp1_frac"], f"TP1 at {tp1_at:g}x{floored}")
-    if held_min >= EXITS["volume_decay_min_minutes"] and q.get("volume_h24", 0) > 0:
+    if (not pr.get("dex_strategy") and held_min >= EXITS["volume_decay_min_minutes"]
+            and q.get("volume_h24", 0) > 0):
         ratio = q.get("volume_h6", 0) / (q["volume_h24"] / 4)
         if ratio < EXITS["volume_decay_ratio"]:
             return (1.0, f"volume decay {ratio:.2f}")

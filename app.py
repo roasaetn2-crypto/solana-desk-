@@ -124,7 +124,7 @@ def _asset_version() -> str:
     changes, and the browser is forced to fetch it.
     """
     h = hashlib.sha256()
-    for name in ("app.js", "styles.css", "tower.js", "tower.css"):
+    for name in ("app.js", "styles.css", "tower.js", "tower.css", "dex.js", "dex.css"):
         f = WEB / name
         try:
             st = f.stat()
@@ -317,7 +317,7 @@ def index():
     v = _asset_version()
     # Rewrite whatever version the file happens to carry with the real one.
     html = re.sub(
-        r'(/static/(?:app\.js|styles\.css|tower\.js|tower\.css))\?v=[^"\']*',
+        r'(/static/(?:app\.js|styles\.css|tower\.js|tower\.css|dex\.js|dex\.css))\?v=[^"\']*',
         rf"\1?v={v}", html)
     return HTMLResponse(
         html,
@@ -825,6 +825,53 @@ def get_mode():
 def set_mode(payload: dict = Body(...)):
     return agent.set_mode(str(payload.get("mode", "")), str(payload.get("confirm", "")),
                           force=bool(payload.get("force", False)))
+
+
+@app.get("/api/dex")
+def dex_state():
+    return agent.dex_view()
+
+
+@app.post("/api/dex/strategy")
+def dex_strategy(payload: dict = Body(...)):
+    from desk import strategy as dex_strategy_mod
+    book = "live" if payload.get("book") == "live" else "paper"
+    saved = dex_strategy_mod.save_book(book, payload.get("profile") or {})
+    return {"ok": True, "book": book, "profile": saved}
+
+
+@app.post("/api/dex/paper-buy")
+def dex_paper_buy(payload: dict = Body(...)):
+    """Paper only. The tap still has to pass the strategy checks."""
+    mint = str(payload.get("mint") or "")
+    sol = payload.get("sol")
+    try:
+        sol_f = float(sol) if sol not in (None, "") else None
+    except (TypeError, ValueError):
+        sol_f = None
+    return agent.paper_intent(mint, sol_f)
+
+
+@app.post("/api/live/swap")
+def live_swap(payload: dict = Body(...)):
+    """Unsigned swap. The browser sends it to Phantom. Nothing is broadcast here."""
+    from desk import client_swap
+    if payload.get("autonomous"):
+        return JSONResponse({"ok": False, "error": "the agent cannot send a live order"}, status_code=403)
+    try:
+        out = client_swap.build_unsigned(
+            user=str(payload.get("user") or ""),
+            mint=str(payload.get("mint") or ""),
+            side=str(payload.get("side") or ""),
+            sol=payload.get("sol"),
+            amount=payload.get("amount"),
+            autonomous=bool(payload.get("autonomous")),
+        )
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+    except Exception:
+        return JSONResponse({"ok": False, "error": "no unsigned swap"}, status_code=502)
+    return {"ok": True, **out}
 
 
 @app.post("/api/agent/start")

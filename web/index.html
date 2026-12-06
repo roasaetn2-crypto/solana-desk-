@@ -14,9 +14,23 @@
   <link rel="apple-touch-icon" href="/static/assets/icon-192.png" />
   <link rel="stylesheet" href="/static/styles.css?v=20261207nowheel" />
   <link rel="stylesheet" href="/static/tower.css?v=20261207nowheel" />
+  <link rel="stylesheet" href="/static/dex.css?v=20261207dex" />
   <link rel="stylesheet" href="/static/ai-chat.css?v=20261112d" />
 </head>
-<body class="desk-page">
+<body class="desk-page" data-shell="dex">
+  <div id="dex" class="dex" aria-label="DualDex">
+    <header class="dex-top">
+      <img class="dex-cat" src="/static/assets/cat-pixel/idle.gif" width="36" height="36" alt="Desk cat">
+      <div class="dex-brand">DualDex</div>
+      <input id="dexSearch" class="dex-search" type="search" placeholder="Search" aria-label="Search">
+      <button type="button" id="dexSol" class="dex-sol">Paper</button>
+      <button type="button" id="dexGet" class="dex-get">Get SOL</button>
+      <span id="dexLive" class="dex-live" hidden>LIVE</span>
+    </header>
+    <div id="dexSub" class="dex-sub" hidden></div>
+    <div id="dexMain" class="dex-main"></div>
+    <nav class="dex-nav" id="dexNav" aria-label="Sections"></nav>
+  </div>
   <header class="topbar">
     <div class="brand">
       <div class="cat-dock" id="catDock" data-mood="idle">
@@ -615,6 +629,7 @@
   </section>
 
   <script src="/static/app.js?v=20261207nowheel"></script>
+  <script src="/static/dex.js?v=20261207dex"></script>
   <script src="/static/tower.js?v=20261207nowheel"></script>
   <script src="/static/ai-chat.js?v=20261112d"></script>
 </body>

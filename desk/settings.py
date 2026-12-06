@@ -1393,7 +1393,7 @@ def reset_runtime() -> None:
 # later confirm is left alone because the revision is stored with the overrides.
 # Later revs are deltas: only those keys are written, so a later rev cannot
 # clobber a value the operator saved after an earlier rev.
-PAPER_FLOW_REV = 2
+PAPER_FLOW_REV = 3
 PAPER_FLOW = {
     "scalp.min_mcap_usd": 2500,          # was 5000; pump launches sit under $5k
     "scalp.max_mcap_usd": 10_000_000,    # keep the wide cap already on the desk
@@ -1432,6 +1432,13 @@ PAPER_FLOW_DELTAS = {
         "scan.min_trades_h1": 30,
         "swing.min_liquidity_usd": 3_000,
         "swing.min_trades_h1": 30,
+    },
+    # Rev 3 (2026-12-06): valid setups were sized at $1.50 by the risk cap and
+    # then refused because the saved paper floor was $2. The risk size is the
+    # cap; the floor only has to sit under it. Live floor is untouched.
+    3: {
+        "paper.min_ticket_usd": 1.0,
+        "paper.floor_to_min_ticket": True,
     },
 }
 

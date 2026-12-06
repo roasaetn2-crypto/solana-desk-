@@ -482,10 +482,14 @@ def parse_jup_token(row: dict, source: str = "jupiter") -> dict | None:
     else:
         dex = launchpad or "jupiter"
     symbol = str(row.get("symbol") or "?")[:24]
+    title = "".join(ch for ch in str(row.get("name") or "") if ch.isprintable()).strip()[:32]
+    icon = row.get("icon") if isinstance(row.get("icon"), str) else ""
     buys = _i(s1.get("numBuys"))
     return {
         "mint": mint,
         "symbol": symbol,
+        "title": title,
+        "icon": icon if icon.startswith("https://") and len(icon) < 200 else "",
         "name": f"{symbol} / SOL",
         "pool": row.get("graduatedPool") or first.get("id") or mint,
         "dex": dex,
@@ -861,6 +865,11 @@ def _prune_pool(now: float) -> None:
     expired = [m for m, row in _POOL.items() if now - row["at"] > SCAN_FETCH["pool_ttl_s"]]
     for m in expired:
         _POOL.pop(m, None)
+
+
+def pooled(now: float | None = None) -> list[dict]:
+    """Tokens already in the rolling pool. No network."""
+    return _pool_tokens(time.time() if now is None else now)
 
 
 def _pool_tokens(now: float) -> list[dict]:

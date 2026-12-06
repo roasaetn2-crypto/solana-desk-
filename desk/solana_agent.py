@@ -75,6 +75,34 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _slim_decision(d: dict) -> dict:
+    t = d.get("token") if isinstance(d.get("token"), dict) else {}
+    keys = ("symbol", "mint", "mcap_usd", "liquidity_usd", "price_usd", "age_minutes",
+            "volume_m5", "volume_h1", "volume_h6", "volume_h24",
+            "change_m5", "change_h1", "change_h6", "change_h24",
+            "buys_m5", "sells_m5", "buys_h1", "sells_h1", "dex", "title", "icon",
+            "holder_count")
+    f = d.get("facts") if isinstance(d.get("facts"), dict) else {}
+    dev = d.get("dev") if isinstance(d.get("dev"), dict) else {}
+    ds = d.get("dexscreener") if isinstance(d.get("dexscreener"), dict) else {}
+    sc = d.get("scorecard") if isinstance(d.get("scorecard"), dict) else {}
+    th = d.get("thesis") if isinstance(d.get("thesis"), dict) else {}
+    return {
+        "mint": d.get("mint"), "symbol": d.get("symbol"),
+        "token": {k: t.get(k) for k in keys},
+        "facts": {k: f.get(k) for k in (
+            "holder_count", "top_10_pct", "top_wallet_pct", "freeze_authority",
+            "confirm", "tx_m5", "bundler_rate", "insider_rate")},
+        "dev": {k: dev.get(k) for k in (
+            "creator_hold_pct", "sniper_pct", "legit", "hard_no", "freeze_renounced",
+            "insider_rate", "bundler_rate")},
+        "links": d.get("links") if isinstance(d.get("links"), dict) else {},
+        "scorecard": {"total": sc.get("total")},
+        "thesis": {"score": th.get("score")},
+        "dexscreener": {k: ds.get(k) for k in ("has_x", "has_telegram", "has_website")},
+    }
+
+
 def event_ts(value) -> float | None:
     """Unix seconds from an ISO timestamp or a unix number. None if missing."""
     if value is None or value == "":
@@ -870,6 +898,12 @@ class SolanaAgent:
         except Exception:
             pass
 
+        if self.mode != "live":
+            try:
+                self._strategy_entries(tokens)
+            except Exception as e:
+                self.emit("error", f"strategy pass failed ({type(e).__name__}: {e})")
+
         for t in tokens:
             try:
                 with self.lock:
@@ -1556,6 +1590,11 @@ class SolanaAgent:
                                           "entry_vwap_kind": trig.get("vwap_kind"),
                                           "entry_ema_fast": trig.get("ema_fast_value"),
                                           "entry_ema_slow": trig.get("ema_slow_value")})
+                    if self.mode != "live":
+                        from desk import strategy as _dex_strategy
+                        if _dex_strategy.armed():
+                            # Paper entries come from the DualDex strategy profile.
+                            continue
                     fill = self.broker.buy(
                         t["mint"], t["symbol"], ticket, buy_price,
                         horizon=sizes.get("horizon", "swing"),
@@ -2209,6 +2248,206 @@ class SolanaAgent:
             with self.lock:
                 self.reviews.appendleft(rv)
         return rv
+
+    def _strategy_entries(self, tokens: list[dict]) -> None:
+        """Paper entries from the DualDex profile. Live mode never reaches this."""
+        from desk import chain, dexfeed, fees, meme, pumpportal, strategy
+        if not strategy.armed() or self.mode == "live":
+            return
+        prof = strategy.paper()
+        sol = fees.sol_price_usd()
+        for t in tokens:
+            mint = t.get("mint")
+            if not mint:
+                continue
+            shown = pumpportal.display(mint) if hasattr(pumpportal, "display") else {}
+            lane = strategy.lane_of(t, shown.get("bonding_pct"), bool(shown.get("migrated")))
+            if strategy.watch_lane(mint, lane) == "migrated":
+                mcap = t.get("mcap_usd")
+                if mcap:
+                    label = f"${mcap / 1000:.1f}K" if mcap < 1_000_000 else f"${mcap:,.0f}"
+                    at = f" at {label}"
+                else:
+                    at = ""
+                self.emit("info", f"${t.get('symbol')} moved to Migrated in the feed{at}",
+                          persona="analyst", symbol=t.get("symbol"), mint=mint)
+        now = time.time()
+        until = getattr(self, "_strat_until", {})
+        open_cost = sum((p.get("cost") or 0) for p in self.broker.s["positions"].values())
+        looked = 0
+        for t in tokens:
+            if looked >= 4:
+                break
+            mint = t.get("mint") or ""
+            if not mint or mint.startswith("DEMO") or t.get("source") == "demo":
+                continue
+            if mint in self.broker.s["positions"] or until.get(mint, 0) > now:
+                continue
+            if not t.get("price_usd"):
+                continue
+            shown = pumpportal.display(mint) if hasattr(pumpportal, "display") else {}
+            lane = strategy.lane_of(t, shown.get("bonding_pct"), bool(shown.get("migrated")))
+            if lane not in prof["scans"] or not strategy.market_ok(prof, t):
+                continue
+            looked += 1
+            try:
+                facts = chain.facts(mint, self.session) or {}
+            except Exception:
+                facts = {}
+            dev = {}
+            pp = pumpportal.lookup(mint)
+            if pp.get("available") and pp.get("dev_buy_pct") is not None:
+                dev["creator_hold_pct"] = pp["dev_buy_pct"]
+            try:
+                score = meme.scorecard(t, facts, {}, dev).get("total")
+            except Exception:
+                score = None
+            row_chips = dexfeed.chips(t, facts, dev, {}, {}, prof)
+            verdict = strategy.admit(
+                prof, token=t, facts=facts, dev=dev, score=score, lane=lane, now=now,
+                last_entry=strategy.last_entry(), open_positions=self.broker.open_count(),
+                open_cost_usd=open_cost, sol_usd=sol, day_pnl=self.broker.day_pnl(),
+                chips=row_chips)
+            until[mint] = now + max(30.0, float(prof.get("cooldown_s") or 30))
+            if not verdict.get("ok"):
+                if verdict.get("ask"):
+                    strategy.set_pending([{
+                        "mint": mint, "symbol": t.get("symbol"), "score": score,
+                        "ticket_usd": round(float(prof["size_sol"]) * sol, 2) if sol else None,
+                    }])
+                    self.emit("info", f"${t.get('symbol')} passed the checks. Ask is on, so it waits.",
+                              persona="risk", symbol=t.get("symbol"), mint=mint)
+                else:
+                    self.emit("reject", f"${t.get('symbol')}: {verdict['reason']}",
+                              persona="risk", symbol=t.get("symbol"), mint=mint,
+                              reason=verdict["reason"])
+                continue
+            ticket = verdict["ticket_usd"]
+            if self.broker.s.get("cash", 0) < ticket:
+                self.emit("reject", f"${t.get('symbol')}: paper cash is under the ${ticket} size",
+                          persona="risk", symbol=t.get("symbol"), mint=mint, reason="cash")
+                continue
+            meta = {"dex_exit": strategy.exit_profile(prof), "strategy": prof.get("id")}
+            fill = self.broker.buy(mint, t.get("symbol") or "?", ticket, t["price_usd"],
+                                   horizon="scalp", meta=meta)
+            strategy.mark_entry(now)
+            self.last_entry_ts = time.time()
+            self.stats["entries"] = self.stats.get("entries", 0) + 1
+            self.emit("entry",
+                      f"PAPER BUY ${t.get('symbol')} — {prof.get('label')} ${ticket} (score {score})",
+                      persona="executor", mint=mint, symbol=t.get("symbol"),
+                      ticket_usd=ticket, fill=fill.get("fill"), score=score)
+            journal("entry", **fill, strategy=prof.get("id"))
+            break
+        self._strat_until = until
+
+    def paper_intent(self, mint: str, sol: float | None = None) -> dict:
+        """A tapped paper buy. Same checks as the loop. Never a live order."""
+        from desk import chain, dexfeed, fees, meme, pumpportal, strategy
+        if self.mode == "live":
+            return {"ok": False, "error": "live buys are signed in your wallet"}
+        token = None
+        with self.lock:
+            token = dict(self.tokens_seen.get(mint) or {})
+        if not token:
+            for t in scanner.pooled():
+                if t.get("mint") == mint:
+                    token = t
+                    break
+        if not token or not token.get("price_usd"):
+            return {"ok": False, "error": "that token is not in the scan"}
+        prof = dict(strategy.paper())
+        if sol:
+            prof["size_sol"] = strategy.normalize({**prof, "size_sol": sol})["size_sol"]
+        shown = pumpportal.display(mint) if hasattr(pumpportal, "display") else {}
+        lane = strategy.lane_of(token, shown.get("bonding_pct"), bool(shown.get("migrated")))
+        try:
+            facts = chain.facts(mint, self.session) or {}
+        except Exception:
+            facts = {}
+        dev = {}
+        pp = pumpportal.lookup(mint)
+        if pp.get("available") and pp.get("dev_buy_pct") is not None:
+            dev["creator_hold_pct"] = pp["dev_buy_pct"]
+        try:
+            score = meme.scorecard(token, facts, {}, dev).get("total")
+        except Exception:
+            score = None
+        row_chips = dexfeed.chips(token, facts, dev, {}, {}, prof)
+        sol_usd = fees.sol_price_usd()
+        open_cost = sum((p.get("cost") or 0) for p in self.broker.s["positions"].values())
+        # A tap is the confirmation, so Ask does not block it.
+        checking = dict(prof)
+        checking["ask"] = False
+        verdict = strategy.admit(
+            checking, token=token, facts=facts, dev=dev, score=score, lane=lane,
+            now=time.time(), last_entry=0, open_positions=self.broker.open_count(),
+            open_cost_usd=open_cost, sol_usd=sol_usd, day_pnl=self.broker.day_pnl(),
+            chips=row_chips, picked=True)
+        if not verdict.get("ok"):
+            self.emit("reject", f"${token.get('symbol')}: {verdict['reason']}",
+                      persona="risk", symbol=token.get("symbol"), mint=mint, reason=verdict["reason"])
+            return {"ok": False, "error": verdict["reason"], "chips": row_chips, "score": score}
+        ticket = verdict["ticket_usd"]
+        if self.broker.s.get("cash", 0) < ticket:
+            return {"ok": False, "error": "paper cash is under that size"}
+        meta = {"dex_exit": strategy.exit_profile(prof), "strategy": prof.get("id")}
+        fill = self.broker.buy(mint, token.get("symbol") or "?", ticket, token["price_usd"],
+                               horizon="scalp", meta=meta)
+        strategy.mark_entry()
+        self.stats["entries"] = self.stats.get("entries", 0) + 1
+        self.emit("entry", f"PAPER BUY ${token.get('symbol')} — tapped ${ticket} (score {score})",
+                  persona="executor", mint=mint, symbol=token.get("symbol"),
+                  ticket_usd=ticket, fill=fill.get("fill"), score=score)
+        journal("entry", **fill, strategy=prof.get("id"), tapped=True)
+        return {"ok": True, "fill": fill, "score": score}
+
+    def dex_view(self) -> dict:
+        from desk import client_swap, dexfeed, fees, strategy
+        with self.lock:
+            broker = self.broker.snapshot()
+            decisions = [_slim_decision(d) for d in list(self.decisions)[:30]]
+            events = [{k: ev.get(k) for k in
+                       ("time", "kind", "message", "symbol", "mint", "fill", "persona")}
+                      for ev in list(self.events)[:80]]
+            running = self.running
+            mode = self.mode
+            seen = list(self.tokens_seen.values())[-80:]
+            stats = {"entries": self.stats.get("entries", 0), "exits": self.stats.get("exits", 0)}
+        try:
+            tokens = scanner.pooled() or seen
+        except Exception:
+            tokens = seen
+        prof = strategy.paper()
+        live_prof = strategy.live()
+        sol = fees.sol_price_usd()
+        closed = dexfeed.closed_rows(broker.get("closed") or [], events)
+        wins = [c for c in closed if (c.get("pnl_usd") or 0) > 0]
+        return {
+            "running": running,
+            "mode": mode,
+            "equity": broker.get("equity"),
+            "cash": broker.get("cash"),
+            "day_pnl": broker.get("day_pnl"),
+            "win_rate": (len(wins) / len(closed)) if closed else None,
+            "positions": dexfeed.positions(broker.get("positions")),
+            "closed": closed,
+            "max_positions": prof.get("max_positions"),
+            "candidates": [dexfeed.candidate_row(d, prof) for d in decisions if d.get("mint")],
+            "discover": [dexfeed.discover_row(t, dexfeed.sparkline(t.get("mint"))) for t in tokens[:80]],
+            "pulse": dexfeed.pulse(tokens),
+            "chat": dexfeed.chat(events),
+            "strategy": {
+                "paper": prof, "live": live_prof,
+                "summary": strategy.summary(prof, sol),
+                "live_summary": strategy.summary(live_prof, sol),
+                "pending": strategy.pending(),
+            },
+            "sol_usd": round(sol, 2) if sol else None,
+            "live_caps": client_swap.caps(),
+            "autonomous_live": False,
+            "stats": stats,
+        }
 
     # ---------- read-only views for the dashboard ----------
     def chart(self, mint: str, tf: str | None = None) -> dict:
